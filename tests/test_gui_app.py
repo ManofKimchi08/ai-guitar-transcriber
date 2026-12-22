@@ -1,7 +1,8 @@
 """
 Tests that drive the real GUI window with a fake pipeline: the stage checklist follows
-a run, the finished song is listed and selected, cancelling stops the run, and the
-chosen options come back after a restart. Skipped where no window can be opened.
+a run, the finished song is listed and selected, cancelling stops the run, the chosen
+options come back after a restart, and the tempo editor changes a score. Skipped where
+no window can be opened.
 """
 
 import os
@@ -166,6 +167,46 @@ class TestGuiApp(unittest.TestCase):
         self.app._select_song(next(s for s in self.app.songs if s["name"] == "Wonderwall"))
         self.assertEqual(self.app.lbl_song_title.cget("text"), "Wonderwall")
         self.assertEqual(self.app.btn_open_pdf.cget("state"), "disabled")  # no PDF was made for it
+
+    def test_tempo_editor_corrects_the_selected_score(self):
+        """x2, a later first beat and bars of 3 reach the score only when it is built again;
+        a tempo no score can use is refused with a message."""
+        from src import retime
+        from tests.test_retime import timing
+        score = os.path.join(self.tmp.name, "Song_score.musicxml")
+        with open(score, "w") as f:
+            f.write("<score-partwise/>")
+        state = {"title": "Song", "parts": ["lead"], "audio": "", "lyrics": None, "midi": {},
+                 "timing": timing(bpm=70.0), "first": timing(bpm=70.0), "score_sha1": retime._digest(score)}
+        retime.save_state(score, state)
+        self.app._set_score(score)
+        self.app._open_tempo_editor()
+        editor = next(w for w in self.app.winfo_children() if type(w).__name__ == "TempoEditorDialog")
+        self.pump(lambda: not editor.busy)
+        self.assertIn("70 BPM", editor.lbl_now.cget("text"))
+        editor.btn_double.invoke()
+        editor.btn_later.invoke()
+        editor.seg_meter.set("3박")
+        editor.seg_meter.cget("command")("3박")
+        self.assertEqual(editor.lbl_now.cget("text"), "140 BPM  ·  한 마디 3박")
+        editor.btn_double.invoke()
+        editor.btn_double.invoke()  # 560 BPM: refused
+        self.assertIn("300", editor.lbl_status.cget("text"))
+        self.assertIn("280 BPM", editor.lbl_now.cget("text"))
+        editor.btn_half.invoke()
+        self.assertEqual(retime.load_state(score)["timing"]["bpm"], 70.0)  # nothing saved so far
+
+        built = []
+
+        def rebuild(path, state, style):
+            built.append((path, state["timing"]["bpm"], state["timing"]["beats_per_bar"]))
+            return {"score_xml": path, "pdf_path": path.replace(".musicxml", "_TAB.pdf"), "backup": None}
+        original, retime.rebuild = retime.rebuild, rebuild
+        self.addCleanup(setattr, retime, "rebuild", original)
+        editor.btn_build.invoke()
+        self.pump(lambda: built and not editor.busy)
+        self.assertEqual(built, [(score, 140.0, 3)])
+        self.assertTrue(self.app.last_pdf_path.endswith("Song_score_TAB.pdf"))
 
 
 if __name__ == "__main__":

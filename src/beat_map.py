@@ -54,6 +54,7 @@ MAX_DOUBLED_BPM = 180
 # (Viennese waltzes); otherwise it is the eighth notes of a slower waltz, and every other
 # pulse is a beat.
 TRIPLE_PULSE_MARGIN = 0.3
+SLOWEST_BPM, FASTEST_BPM = 30.0, 300.0  # what a user may set by hand
 
 
 def _number_pulses(times: np.ndarray) -> np.ndarray:
@@ -145,11 +146,11 @@ def constant_beats(bpm: float, downbeat: float, start: float, end: float) -> np.
     return first + period * np.arange(int(np.ceil((end - first) / period)) + 2)
 
 
-def _network_beat_map(y: np.ndarray, duration: float):
+def _network_beat_map(y: np.ndarray, duration: float, bpm_given: float = None, meters=(3, 4)):
     """The beat map from the beat network, or None when it cannot run or hears no steady beat."""
     try:
         from src.beat_net import track_beats
-        tracked = track_beats(y)
+        tracked = track_beats(y, bpm_given, meters)
     except Exception as e:
         print(f"[!] Beat network unavailable ({e}), using the rule-based beat tracker.")
         return None
@@ -159,7 +160,7 @@ def _network_beat_map(y: np.ndarray, duration: float):
     grid = _smooth_pulses(np.arange(len(times), dtype=float), times)
     bpm = 60.0 * (len(grid) - 1) / float(grid[-1] - grid[0])
     downbeat = float(grid[first_downbeat])
-    if bpm > 130 and beats_per_bar == 4:
+    if bpm > 130 and beats_per_bar == 4 and not bpm_given:
         # Every other beat much quieter (hats alone): these are the eighth notes of a slow
         # song. It fired on none of 191 recordings, and right on a 68 BPM drum machine beat.
         import librosa
@@ -172,6 +173,22 @@ def _network_beat_map(y: np.ndarray, duration: float):
             chroma = librosa.feature.chroma_stft(y=y, sr=22050, hop_length=hop)
             downbeat = float(grid[_standout(_bar_evidence(grid, low, chroma, 22050, hop), 4)[1]])
     return {"bpm": bpm, "downbeat": downbeat, "beats": _extend(grid, 0.0, duration), "beats_per_bar": beats_per_bar}
+
+
+def beat_map_at(y: np.ndarray, bpm: float = None, beats_per_bar: int = None, downbeat: float = 0.0) -> dict:
+    """
+    The beat map of `y` (mono, 22.05 kHz) held to a tempo and bar length the user knows: the
+    beats are still found in the music, so they follow a drifting tempo. Where no beats are
+    heard, a steady grid at `bpm` through `downbeat`.
+    """
+    duration = len(y) / 22050
+    found = _network_beat_map(y, duration, bpm, (beats_per_bar,) if beats_per_bar else (3, 4))
+    if found:
+        return found
+    bpm = bpm or 120.0
+    beats = constant_beats(bpm, downbeat, 0.0, duration)
+    return {"bpm": bpm, "downbeat": float(beats[np.argmin(np.abs(beats - downbeat))]), "beats": beats,
+            "beats_per_bar": beats_per_bar or 4}
 
 
 def analyze_beat_map(audio_path: str, default_bpm: float = 120.0, use_network: bool = True) -> dict:

@@ -124,16 +124,18 @@ def _best_paths(beat, down, rest, shortest, longest, tempo_cost, meter):
 _compiled = None
 
 
-def decode(act: np.ndarray, meters=(3, 4)):
+def decode(act: np.ndarray, meters=(3, 4), bpm: float = None):
     """
     The run of beats that explains the activations best: (beat frames, each beat's place in
     its bar from 0, beats per bar), or None when the recording is too short for one.
+    With `bpm`, only tempos within 8% of it are considered.
     """
     global _compiled
     if _compiled is None:
         import numba  # comes with librosa
         _compiled = numba.njit(fastmath=True)(_best_paths)
-    shortest, longest = int(60 * FPS / MAX_BPM), int(np.ceil(60 * FPS / MIN_BPM))
+    slowest, fastest = (bpm / 1.08, bpm * 1.08) if bpm else (MIN_BPM, MAX_BPM)
+    shortest, longest = int(60 * FPS / fastest), int(np.ceil(60 * FPS / slowest))
     frames = act.shape[1]
     if frames <= 2 * longest:
         return None
@@ -144,7 +146,8 @@ def decode(act: np.ndarray, meters=(3, 4)):
     down = np.log(p_down).astype(np.float32)
     rest = np.concatenate([[0.0], np.cumsum(np.log(1 - p_beat))]).astype(np.float32)
     seconds = np.arange(shortest, longest + 1) / FPS
-    tempo_cost = (TEMPO_PRIOR_COST * seconds * np.log2(60 / seconds / TEMPO_CENTER) ** 2).astype(np.float32)
+    center = bpm or TEMPO_CENTER
+    tempo_cost = (TEMPO_PRIOR_COST * seconds * np.log2(60 / seconds / center) ** 2).astype(np.float32)
 
     best = None
     for meter in meters:
@@ -167,10 +170,13 @@ def decode(act: np.ndarray, meters=(3, 4)):
     return best[1:]
 
 
-def track_beats(y: np.ndarray):
-    """(beat times in seconds, index of the first downbeat, beats per bar), or None without a clear run."""
+def track_beats(y: np.ndarray, bpm: float = None, meters=(3, 4)):
+    """
+    (beat times in seconds, index of the first downbeat, beats per bar), or None without a
+    clear run of beats. `bpm` and `meters` hold the search to a tempo and bars the user gave.
+    """
     act = activations(y)
-    decoded = decode(act)
+    decoded = decode(act, meters, bpm)
     if decoded is None or len(decoded[0]) < 8:
         return None
     frames, places, meter = decoded
