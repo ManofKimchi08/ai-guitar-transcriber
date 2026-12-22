@@ -18,6 +18,7 @@ tests/test_output/
 *.mp3
 *.flac
 *.ogg
+!tests/data/*.ogg
 *.midi
 *.mid
 

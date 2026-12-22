@@ -2,6 +2,10 @@
 Drum Transcriber Module
 Transcribes a drum audio track (drums.wav) into a standard General MIDI drum file (drums.mid).
 
+A small neural network finds and names the hits (drum_net.py); how hard each was struck
+comes from the level of its frequency band. The rules below find the hits when the network
+cannot run (they know no toms):
+
 Each hit is found where a frequency band's level jumps (a real attack, not just loudness),
 then classified by what that attack looks like:
 - Kick (36): attack in the low band (40-120 Hz), with more weight below 80 Hz than at
@@ -135,13 +139,52 @@ def _near(hits: list, frame: int, tolerance: int) -> bool:
     return any(abs(peak - frame) <= tolerance for _, peak in hits)
 
 
-def transcribe_drums(drum_wav_path: str, output_midi_path: str) -> str:
+# The network's hits as notes: GM pitch, length (s), and the band (Hz) that tells how hard
+NOTES = {"kick": (36, 0.15, (40, 120)), "snare": (38, 0.12, (1000, 5000)), "closed_hat": (42, 0.08, (7000, 16000)),
+         "open_hat": (46, 0.25, (7000, 16000)), "high_tom": (50, 0.2, (100, 400)), "mid_tom": (47, 0.2, (80, 350)),
+         "low_tom": (43, 0.2, (60, 250)), "crash": (49, 1.0, (3000, 16000)), "ride": (51, 0.3, (3000, 16000))}
+
+
+def _network_notes(audio: np.ndarray, sr: int):
+    """The hits the drum network hears in mono audio as MIDI notes, or None when it cannot run."""
+    if len(audio) == 0 or np.abs(audio).max() < 1e-4:
+        return []
+    try:
+        from src.drum_net import SR, find_hits
+        if sr != SR:
+            import librosa
+            hits = find_hits(librosa.resample(audio.astype(np.float32), orig_sr=sr, target_sr=SR))
+        else:
+            hits = find_hits(audio.astype(np.float32))
+    except Exception as e:
+        print(f"[!] Drum network unavailable ({e}), using the rule-based drum transcriber.")
+        return None
+    frame_sec = hop_samples(sr) / sr
+    full = band_level_db(audio, sr, 20, 0.45 * sr)
+    audible = np.percentile(full, 99.5) - AUDIBLE_DB
+    levels, notes = {}, []
+    for time, kind in hits:
+        pitch, length, (low, high) = NOTES[kind]
+        first = min(int(time / frame_sec), len(full) - 1)
+        if full[first:first + PEAK_FRAMES + 1].max() < audible:
+            continue
+        if (low, high) not in levels:
+            level = band_level_db(audio, sr, low, min(high, 0.45 * sr))
+            levels[low, high] = level - np.percentile(level, 99.5)
+        velocity = 127 + 2.0 * levels[low, high][first:first + PEAK_FRAMES + 1].max()
+        notes.append(pretty_midi.Note(velocity=int(np.clip(velocity, 30, 127)), pitch=pitch, start=time,
+                                      end=time + length))
+    return notes
+
+
+def transcribe_drums(drum_wav_path: str, output_midi_path: str, use_network: bool = True) -> str:
     """
     Transcribes drum audio to a MIDI file with GM drum mapping.
     
     Args:
         drum_wav_path: Path to drums.wav
         output_midi_path: Path to write drums.mid
+        use_network: False finds the hits with the frequency-band rules alone
         
     Returns:
         output_midi_path
@@ -151,6 +194,15 @@ def transcribe_drums(drum_wav_path: str, output_midi_path: str) -> str:
     audio, sr = sf.read(drum_wav_path)
     if audio.ndim > 1:
         audio = np.mean(audio, axis=1)  # downmix to mono for envelope analysis
+
+    if use_network:
+        notes = _network_notes(audio, sr)
+        if notes is not None:
+            pm = pretty_midi.PrettyMIDI(initial_tempo=120.0)
+            pm.instruments.append(pretty_midi.Instrument(program=0, is_drum=True, name="Drum Kit"))
+            pm.instruments[0].notes = notes
+            pm.write(output_midi_path)
+            return output_midi_path
 
     full = band_level_db(audio, sr, 20, 0.45 * sr)
     full_loud = np.percentile(full, 99.5)
