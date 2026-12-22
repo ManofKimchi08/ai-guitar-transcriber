@@ -6,18 +6,18 @@ soft snare strokes from the hats around them, a ride from a hat, and toms.
 
 Trained from scratch for this project (training/train_drum_net.py) on STAR Drums (drum stems
 of real songs, synthesized again from their transcriptions) and E-GMD (drummers on electronic
-kits), with other instruments leaking in as they do from the stem separation. Hits (F, within
-50 ms) on the 23 band recordings of MDB-Drums, used for nothing but this test, against the
-rules, on the recorded drum track and on the one Demucs separates from the mix:
+kits), partly after mixing them with music and separating them again with Demucs. Hits (F,
+within 50 ms) on the 23 band recordings of MDB-Drums, kept out of training and tuning, against
+the rules, on the recorded drum track and on the one Demucs separates from the mix:
                           recorded drums     separated by Demucs
-  all hits                0.71 -> 0.87       0.64 -> 0.81
-  kick                    0.95 -> 0.96       0.88 -> 0.90
-  snare                   0.64 -> 0.85       0.55 -> 0.78
-  hi-hat                  0.78 -> 0.83       0.69 -> 0.80
-  toms                    none -> 0.78       none -> 0.58
-  crash or ride           0.31 -> 0.86       0.31 -> 0.79
-Its weak point is the crash: it finds 8 in 10, but only 3 in 10 of those it writes are one
-(the rest are mostly rides, in the jazz songs above all).
+  all hits                0.71 -> 0.87       0.64 -> 0.83
+  kick                    0.95 -> 0.95       0.88 -> 0.89
+  snare                   0.64 -> 0.85       0.55 -> 0.79
+  hi-hat                  0.78 -> 0.88       0.69 -> 0.87
+  crash or ride           0.31 -> 0.81       0.31 -> 0.77
+  toms (90 strokes)       none -> 0.67       none -> 0.46
+Its weak points are crashes, 1 in 3 of those it writes being one (the rest are mostly rides, in
+the jazz songs above all), and toms, which Demucs thins out.
 """
 
 import os
@@ -36,7 +36,7 @@ MELS = 84
 # What the network answers for every frame. "open" says that a hat struck there is an open
 # one; "high_tom" and "low_tom" the same of a tom (neither: a middle one).
 OUTPUTS = ("kick", "snare", "hat", "open", "tom", "high_tom", "low_tom", "crash", "ride")
-THRESHOLDS = {"kick": 0.45, "snare": 0.7, "hat": 0.5, "open": 0.75, "tom": 0.65, "crash": 0.8, "ride": 0.65}
+THRESHOLDS = {"kick": 0.5, "snare": 0.6, "hat": 0.45, "open": 0.65, "tom": 0.65, "crash": 0.4, "ride": 0.5}
 MIN_GAP = 3               # frames between two hits of one drum
 
 _net = None

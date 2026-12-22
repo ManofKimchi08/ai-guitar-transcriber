@@ -6,23 +6,28 @@ need this file; it is here so the network can be trained again, with more music.
 
 DATA_DIR holds:
     star/<mtg-jamendo|ismir04>/{annotation,audio/...}   the "training" folder of STAR Drums,
-        zenodo.org/records/15690078 (Weber et al., TISMIR 2025). 877 re-synthesized drum
-        stems, 433 separated original ones (their labels come from an automatic
-        transcriber) and 140 non-drum stems were used of the 6,000 songs. Its validation and
-        test folders come from MUSDB18, which shares songs with MDB-Drums: leave them out.
+        zenodo.org/records/15690078 (Weber et al., TISMIR 2025). Of its 6,000 songs, 1,100
+        re-synthesized drum stems (240 of them the richest in ride, crash and toms), 433
+        separated original ones (labelled by an automatic transcriber) and 140 non-drum stems
+        were used. Its validation and test folders come from MUSDB18, which shares songs with
+        MDB-Drums: leave them out.
     egmd/*.parquet      E-GMD, 43 electronic kits played by drummers (CC BY 4.0),
-        huggingface.co/datasets/turian/E-GMD; 4 of its 287 files, 5.8 hours, were used
+        huggingface.co/datasets/turian/E-GMD; 10 of its 287 files, 11 hours, were used
     guitarset/mic/*.wav zenodo.org/records/3371780, 60 files, as more non-drum sound
+    mixes/*.json, separated/htdemucs_6s/*/drums.wav     band mixes made of the above and taken
+        apart again by Demucs, as the app hears drums (training/make_drum_mixes.py)
 
-100 steps take 75 seconds on 4 CPU cores. The network in the app had 1300 steps on part of the
-data, then --start runs of 3000 and 2600 steps on all of it. Kept out of training: 8% of the STAR songs and E-GMD's
-validation and test performances, which with IDMT-SMT-Drums chose the thresholds in
-src/drum_net.py. MDB-Drums (github.com/CarlSouthall/MDBDrums) was used for testing only.
+100 steps take 75 seconds on 4 CPU cores. The network in the app had five runs, 13,500 steps in
+all, each from the weights of the one before (--start) and on more data; what this file does is
+the last. Kept out of training: 8% of the STAR songs and E-GMD's validation and test
+performances, which with IDMT-SMT-Drums chose the run and the thresholds in src/drum_net.py.
+MDB-Drums (github.com/CarlSouthall/MDBDrums) was used for testing only.
 """
 
 import argparse
 import glob
 import io
+import json
 import os
 import random
 import re
@@ -38,6 +43,7 @@ import soundfile as sf
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from scipy.signal import lfilter
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from src.beat_net import load_weights
@@ -45,7 +51,8 @@ from src.drum_net import MELS, OUTPUTS, SR, DrumNetLayers, spectrogram
 
 FRAMES = 800              # 8 s per example
 BATCH = 16
-MIX = {"synthesized": 0.45, "egmd": 0.33, "separated": 0.22}  # shares of the examples
+# Shares of the examples; "original" are STAR's separated original drums
+MIX = {"synthesized": 0.28, "egmd": 0.24, "original": 0.12, "mixes": 0.36}
 RARE = {"open", "tom", "crash", "ride"}                       # a third of the examples hold one of these
 STAR = {"BD": ["kick"], "SD": ["snare"], "SS": ["snare"], "CHH": ["hat"], "PHH": ["hat"], "OHH": ["hat", "open"],
         "HT": ["tom", "high_tom"], "MT": ["tom"], "LT": ["tom", "low_tom"], "CRC": ["crash"], "SPC": ["crash"],
@@ -54,8 +61,12 @@ MIDI = {**{p: ["kick"] for p in (35, 36)}, **{p: ["snare"] for p in (37, 38, 40)
         **{p: ["hat", "open"] for p in (26, 46)}, **{p: ["tom", "high_tom"] for p in (48, 50)},
         **{p: ["tom"] for p in (45, 47)}, **{p: ["tom", "low_tom"] for p in (41, 43, 58)},
         **{p: ["crash"] for p in (49, 52, 55, 57)}, **{p: ["ride"] for p in (51, 53, 59)}}
-POSITIVE_WEIGHT = {"kick": 2, "snare": 2.5, "hat": 2, "open": 5, "tom": 5, "high_tom": 8, "low_tom": 8, "crash": 8,
-                   "ride": 5}
+POSITIVE_WEIGHT = {"kick": 2, "snare": 2.5, "hat": 2, "open": 4, "tom": 3, "high_tom": 6, "low_tom": 6, "crash": 3,
+                   "ride": 3}
+# Hearing the first where only one of the others was struck is a mistake that counts this much
+# more. Without it, rides lit up the crash as well (1 in 4 crashes written was one).
+CONFUSED = {"crash": (("ride",), 4), "ride": (("crash",), 4), "hat": (("ride", "crash", "snare"), 3),
+            "tom": (("kick", "snare"), 2)}
 
 
 def loudness_spectrum(y, sr):
@@ -78,7 +89,7 @@ def star_song(path):
     synthesized = folder.endswith("re_synthesized_drum")
     if not synthesized:
         hits = [(t, drums, 100) for t, drums, _ in hits]
-    return "synthesized" if synthesized else "separated", annotation.rsplit("_mix_", 1)[1], mel, hits
+    return "synthesized" if synthesized else "original", annotation.rsplit("_mix_", 1)[1], mel, hits
 
 
 def egmd_file(path):
@@ -92,6 +103,17 @@ def egmd_file(path):
                 songs.append(("egmd", row["kit_name"], loudness_spectrum(*sf.read(io.BytesIO(row["audio"]["bytes"]),
                                                                                  dtype="float32")), hits))
     return songs
+
+
+def mix(path):
+    """A mix from make_drum_mixes.py, its drums as Demucs separates them."""
+    with open(path) as f:
+        about = json.load(f)
+    name = os.path.basename(path)[:-5]
+    drums = os.path.join(os.path.dirname(path), "..", "separated", "htdemucs_6s", name, "drums.wav")
+    # (strokes softer than 22 are not to be heard in a band)
+    hits = [(t, kinds if v >= 22 else None, v) for t, kinds, v in about["hits"]]
+    return "mixes", about["kit"], loudness_spectrum(*sf.read(drums, dtype="float32")), hits
 
 
 def guitar(path):
@@ -108,6 +130,7 @@ def stretch(songs, rng):
     share = np.array([MIX[k] for k in kinds])
     groups = songs[kinds[rng.choice(len(kinds), p=share / share.sum())]]
     group = groups[list(groups)[rng.integers(len(groups))]]
+    kind_is_original = groups is songs["original"]
     mel, hits = group[rng.integers(len(group))]
     last = max(0, mel.shape[1] - FRAMES)
     start = int(rng.integers(0, last + 1))
@@ -134,6 +157,15 @@ def stretch(songs, rng):
     for rows, a, b in unsure:
         for row in rows:
             weight[row, a:b][target[row, a:b] == 0] = 0
+    near = {d: np.convolve(target[OUTPUTS.index(d)] == 1, np.ones(7), "same") > 0 for d in OUTPUTS}
+    # Nobody strikes both at once: the transcriber behind STAR's labels was unsure (1,800 strokes)
+    both = near["crash"] & near["ride"]
+    for d in ("crash", "ride"):
+        weight[OUTPUTS.index(d), both] = 0
+    for d, (others, factor) in CONFUSED.items():
+        weight[OUTPUTS.index(d)] *= np.where(np.any([near[o] for o in others], axis=0) & ~near[d], factor, 1)
+    if kind_is_original:  # its labels are not to be trusted on cymbals
+        weight[[OUTPUTS.index("crash"), OUTPUTS.index("ride")]] = 0
     return np.pad(x, ((0, 0), (0, FRAMES - n))), target, weight
 
 
@@ -158,6 +190,13 @@ def example(songs, rest, rng):
         leak = other()
         x = np.sqrt(x ** 2 + (leak * level / (np.sqrt((leak ** 2).mean()) + 1e-6)
                               * 10 ** (rng.uniform(-40, -8) / 20)) ** 2)
+    if rng.random() < 0.4:  # a room: every hit rings on, the highs for less long
+        seconds = np.exp(rng.uniform(np.log(0.05), np.log(0.5))) * np.linspace(1, rng.uniform(0.3, 1), MELS)
+        tail = np.stack([lfilter([0, 0, 1 - a], [1, -a], band) for a, band in zip(np.exp(-0.01 / seconds), x ** 2)])
+        x = np.sqrt(x ** 2 + 10 ** (rng.uniform(-16, 0) / 10) * tail)
+    if rng.random() < 0.3:  # a compressor: quiet moments come up
+        power = np.convolve((x ** 2).mean(axis=0), np.ones(7) / 7, "same")
+        x = x * (power / (power.max() + 1e-9) + 1e-3) ** -rng.uniform(0, 0.25)
     tone = np.interp(np.linspace(0, 1, MELS), np.linspace(0, 1, 5), rng.normal(0, 4, 5)) + rng.uniform(-8, 4)
     x = x * 10 ** (tone / 20)[:, None]
     if rng.random() < 0.2:
@@ -181,6 +220,7 @@ def main():
     guitars = random.Random(0).sample(guitars, min(60, len(guitars)))[:args.limit]
     with Pool() as pool:
         loaded = pool.map(star_song, star, chunksize=4) + pool.map(guitar, guitars)
+        loaded += pool.map(mix, sorted(glob.glob(f"{args.data}/mixes/*.json"))[:args.limit])
         for part in pool.imap(egmd_file, sorted(glob.glob(f"{args.data}/egmd/*.parquet"))[:args.limit]):
             loaded += part
     for kind, group, spectrum, hits in loaded:
@@ -198,7 +238,7 @@ def main():
         load_weights(net, args.start)
     average = {k: v.clone() for k, v in net.state_dict().items()}
     optimizer = torch.optim.AdamW(net.parameters(), 3e-3, weight_decay=0.02)
-    schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 3e-3 if args.start else 4e-3, total_steps=args.steps,
+    schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 2.5e-3 if args.start else 4e-3, total_steps=args.steps,
                                                    pct_start=0.12)
     positive = torch.tensor([float(POSITIVE_WEIGHT[k]) for k in OUTPUTS])[None, :, None]
     losses = []
