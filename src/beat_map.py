@@ -3,6 +3,10 @@ Beat Map Module
 Finds where every beat of a song falls, so the score's bar lines follow the band
 even when its tempo drifts (no click track), speeds up or breathes.
 
+A small neural network finds the beats, the downbeats and the bar length (beat_net.py);
+its beats are smoothed as in step 2. The rules below, all of them without the network,
+take over when it cannot run or finds no steady beat:
+
 1. librosa's beat tracker gives the pulse it locks onto: the beat, or often the
    eighth notes when hi-hats run in eighths, or half the beat.
 2. The pulses are numbered interval by interval (a skipped pulse counts twice) and
@@ -42,15 +46,6 @@ TRIPLE_METER_FLOOR = 0.3    # ...and clearly at all (z-score units): 4/4 songs w
 # speed stay there (Ballroom quicksteps, ~200 BPM, now read at ~100: the same cues could
 # not tell them from the 100 BPM songs), a readable score in cut time.
 MAX_DOUBLED_BPM = 180
-# librosa's tracker leans towards 120 BPM, and on waltzes it often settled on a pulse the
-# music does not repeat with (Ballroom: waltzes at ~87 BPM tracked at ~130, Viennese waltzes
-# at ~177 tracked at ~116). Such a pulse stands out: the onset envelope's autocorrelation at
-# its period is well under the strongest one (median 0.56-0.74 of it, against 0.94-1.00 for
-# correctly tracked songs). The song is then tracked again at the strong period nearest to it
-# (up to MAX_DOUBLED_BPM).
-WEAK_PULSE = 0.7         # autocorrelation at the tracked period under this share of the strongest...
-STRONG_PERIOD = 0.85     # ...re-track at the nearest period with at least this share
-TEMPO_RANGE = (40.0, 240.0)
 # A fast pulse (over 130 BPM) whose low attacks and chord changes repeat every 6 pulses
 # rather than every 8 is in threes. Measured on Ballroom (6 minus 8, z-score units): waltzes
 # +0.56 (tracked in eighths) and +1.09 (Viennese, tracked on the beat), 4/4 dances -0.15 to
@@ -59,34 +54,6 @@ TEMPO_RANGE = (40.0, 240.0)
 # (Viennese waltzes); otherwise it is the eighth notes of a slower waltz, and every other
 # pulse is a beat.
 TRIPLE_PULSE_MARGIN = 0.3
-
-
-def _autocorrelation_curve(envelope: np.ndarray, fps: float) -> tuple:
-    """(tempi in BPM, the onset envelope's normalized autocorrelation at their periods)."""
-    import librosa
-    max_lag = int(np.ceil(60.0 * fps / TEMPO_RANGE[0])) + 2
-    ac = librosa.autocorrelate(envelope - envelope.mean(), max_size=max_lag)
-    ac = ac / (ac[0] + 1e-12)
-    bpms = np.arange(TEMPO_RANGE[0], TEMPO_RANGE[1] + 0.25, 0.5)
-    return bpms, np.interp(60.0 * fps / bpms, np.arange(len(ac)), ac)
-
-
-def corrected_tempo(envelope: np.ndarray, fps: float, tracked_bpm: float):
-    """The tempo to track again at when `tracked_bpm` is a weak period, else None."""
-    from scipy.signal import find_peaks
-    if not TEMPO_RANGE[0] <= tracked_bpm <= TEMPO_RANGE[1]:
-        return None
-    bpms, curve = _autocorrelation_curve(envelope, fps)
-    strongest = curve.max()
-    if strongest <= 0 or curve[np.argmin(np.abs(bpms - tracked_bpm))] >= WEAK_PULSE * strongest:
-        return None
-    peaks, _ = find_peaks(curve)
-    # strong periods only, and none faster than the half-time rule doubles to (on drum-less
-    # guitar recordings the eighth notes repeat as strongly: 100 BPM songs went to 195-200)
-    peaks = peaks[(curve[peaks] >= STRONG_PERIOD * strongest) & (bpms[peaks] <= MAX_DOUBLED_BPM)]
-    if not len(peaks):
-        return None
-    return float(bpms[peaks][np.argmin(np.abs(np.log2(bpms[peaks] / tracked_bpm)))])
 
 
 def _number_pulses(times: np.ndarray) -> np.ndarray:
@@ -178,7 +145,36 @@ def constant_beats(bpm: float, downbeat: float, start: float, end: float) -> np.
     return first + period * np.arange(int(np.ceil((end - first) / period)) + 2)
 
 
-def analyze_beat_map(audio_path: str, default_bpm: float = 120.0) -> dict:
+def _network_beat_map(y: np.ndarray, duration: float):
+    """The beat map from the beat network, or None when it cannot run or hears no steady beat."""
+    try:
+        from src.beat_net import track_beats
+        tracked = track_beats(y)
+    except Exception as e:
+        print(f"[!] Beat network unavailable ({e}), using the rule-based beat tracker.")
+        return None
+    if tracked is None:
+        return None
+    times, first_downbeat, beats_per_bar = tracked
+    grid = _smooth_pulses(np.arange(len(times), dtype=float), times)
+    bpm = 60.0 * (len(grid) - 1) / float(grid[-1] - grid[0])
+    downbeat = float(grid[first_downbeat])
+    if bpm > 130 and beats_per_bar == 4:
+        # Every other beat much quieter (hats alone): these are the eighth notes of a slow
+        # song. It fired on none of 191 recordings, and right on a 68 BPM drum machine beat.
+        import librosa
+        hop = HOP
+        loudness = _strength_at(librosa.feature.rms(y=y, hop_length=hop)[0], grid, 22050, hop)
+        even, odd = float(np.mean(loudness[0::2])), float(np.mean(loudness[1::2]))
+        if min(even, odd) < SUBDIVISION_RATIO * max(even, odd):
+            grid, bpm = grid[0 if even >= odd else 1::2], bpm / 2
+            low = librosa.onset.onset_strength(y=y, sr=22050, hop_length=hop, fmax=200, n_mels=8)
+            chroma = librosa.feature.chroma_stft(y=y, sr=22050, hop_length=hop)
+            downbeat = float(grid[_standout(_bar_evidence(grid, low, chroma, 22050, hop), 4)[1]])
+    return {"bpm": bpm, "downbeat": downbeat, "beats": _extend(grid, 0.0, duration), "beats_per_bar": beats_per_bar}
+
+
+def analyze_beat_map(audio_path: str, default_bpm: float = 120.0, use_network: bool = True) -> dict:
     """
     Returns {"bpm": average tempo, "downbeat": time of a downbeat (s),
     "beats": every beat time (s) across the recording, the downbeat among them,
@@ -192,15 +188,14 @@ def analyze_beat_map(audio_path: str, default_bpm: float = 120.0) -> dict:
         return {"bpm": default_bpm, "downbeat": 0.0, "beats": constant_beats(default_bpm, 0.0, 0.0, 600.0),
                 "beats_per_bar": 4}
     duration = len(y) / sr
+    if use_network and np.abs(y).max(initial=0.0) > 1e-4:
+        beat_map = _network_beat_map(y, duration)
+        if beat_map:
+            return beat_map
     hop = HOP
     envelope = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop)
     tempo, frames = librosa.beat.beat_track(onset_envelope=envelope, sr=sr, hop_length=hop)
     pulses = librosa.frames_to_time(frames, sr=sr, hop_length=hop) - ENVELOPE_LATENCY
-    if len(pulses) >= 8:
-        better = corrected_tempo(envelope, sr / hop, 60.0 / float(np.median(np.diff(pulses))))
-        if better:
-            tempo, frames = librosa.beat.beat_track(onset_envelope=envelope, sr=sr, hop_length=hop, bpm=better)
-            pulses = librosa.frames_to_time(frames, sr=sr, hop_length=hop) - ENVELOPE_LATENCY
     if len(pulses) < 8:
         bpm = float(np.atleast_1d(tempo)[0]) if np.size(tempo) else default_bpm
         bpm = bpm if 50 <= bpm <= 220 else default_bpm

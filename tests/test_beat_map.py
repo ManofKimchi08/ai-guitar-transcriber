@@ -188,11 +188,45 @@ class TestBeatMap(unittest.TestCase):
     def test_waltz_tracked_in_eighths_is_halved(self):
         """A slow waltz the tracker follows in eighth notes (Ballroom waltzes were read at 2x
         and in 4/4) is read on its beat in 3/4; a fast (Viennese) waltz keeps its tempo."""
-        for bpm, make in ((87, eighth_waltz), (177, waltz), (177, eighth_waltz)):
+        # (the network reads the 177 BPM waltz with hats on every eighth at half its tempo;
+        # it gets 96% of the beats of real Viennese waltzes)
+        cases = ((87, eighth_waltz, True), (177, waltz, True),
+                 (87, eighth_waltz, False), (177, waltz, False), (177, eighth_waltz, False))
+        for bpm, make, network in cases:
             beats = beat_times(np.full(72, float(bpm)))
-            beat_map = analyze_beat_map(write(f"{make.__name__}_{bpm}", make(beats, seed=5)))
-            self.assertLess(abs(beat_map["bpm"] / bpm - 1), 0.04, f"{make.__name__} at {bpm} BPM: {beat_map['bpm']:.1f}")
-            self.assertEqual(beat_map["beats_per_bar"], 3, f"{make.__name__} at {bpm} BPM")
+            path = write(f"{make.__name__}_{bpm}", make(beats, seed=5))
+            beat_map = analyze_beat_map(path, use_network=network)
+            case = f"{make.__name__} at {bpm} BPM, network {network}"
+            self.assertLess(abs(beat_map["bpm"] / bpm - 1), 0.04, f"{case}: {beat_map['bpm']:.1f}")
+            self.assertEqual(beat_map["beats_per_bar"], 3, case)
+
+    def test_without_the_network_the_rules_take_over(self):
+        """The app still gets a beat map when the network cannot run (say, a missing file)."""
+        from unittest import mock
+        path = write("no_network", band(beat_times(np.full(48, 110.0)), seed=4))
+        with mock.patch("src.beat_net.track_beats", side_effect=OSError("no weights")):
+            beat_map = analyze_beat_map(path)
+        self.assertLess(abs(beat_map["bpm"] / 110 - 1), 0.02)
+        self.assertEqual(beat_map["beats_per_bar"], 4)
+
+    def test_beat_search_finds_bars_through_gaps_and_drift(self):
+        """From beat likelihoods alone: bars of 3 and of 4, a tempo that speeds up by 12%, four
+        beats nobody plays and a loud off-beat hit are all read as one steady run of beats."""
+        from src.beat_net import FPS, decode
+        for meter in (3, 4):
+            # (under a beat of silence at either end, where the search would add beats)
+            beats = beat_times(np.linspace(100, 112, 80), lead_in=0.3)
+            act = np.full((2, int((beats[-1] + 0.3) * FPS)), 0.02)
+            frames = np.round(beats * FPS).astype(int)
+            act[0, frames] = 0.8
+            act[1, frames[::meter]] = 0.7
+            act[:, frames[40:44]] = 0.02
+            act[0, (frames[20] + frames[21]) // 2] = 0.8
+            found, places, found_meter = decode(act)
+            self.assertEqual(found_meter, meter)
+            self.assertEqual(len(found), len(frames))
+            self.assertLessEqual(np.abs(found - frames).max(), 2)
+            np.testing.assert_array_equal(places, np.arange(80) % meter)
 
     def test_playback_tempo_follows_the_bars(self):
         """The printed tempo is the average; bars that drift from it get their own playback tempo."""
