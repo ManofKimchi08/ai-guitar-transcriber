@@ -9,10 +9,16 @@ DATA_DIR holds (all free for research; check their terms before other uses):
     BallroomAnnotations/*.beats              github.com/CPJKU/BallroomAnnotations
     guitarset/mic/*_mic.wav, ann/*.jams      zenodo.org/records/3371780
     slakh/babyslakh_16k/Track*/              zenodo.org/records/4603870
+    gtzan/genres/<genre>/*.wav               huggingface.co/datasets/marsyas/gtzan
+    gtzan_tempo_beat/beats/*.beats           github.com/TempoBeatDownbeat/gtzan_tempo_beat
 
-2200 steps took 28 minutes on 4 CPU cores. Kept out of training, for testing: every fifth
-excerpt of each dance, the even BabySlakh tracks, and GuitarSet's player 05 and third chord
-progressions. MDB-Drums (github.com/CarlSouthall/MDBDrums) was used for testing only.
+100 steps take about a minute on 4 CPU cores. The network in the app had 2200 steps on the
+first three sets, then 2600 more with GTZAN added (--start with the first run's weights).
+
+Kept out of training, for testing: every fifth excerpt of each dance, the even BabySlakh
+tracks, GuitarSet's player 05 and third chord progressions, and GTZAN's last 20 excerpts of
+each genre (70-79 chose the search settings in src/beat_net.py). MDB-Drums
+(github.com/CarlSouthall/MDBDrums) was used for testing only.
 """
 
 import argparse
@@ -34,11 +40,11 @@ import torch.nn.functional as F
 import yaml
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from src.beat_net import HOP, MELS, SR, BeatNetLayers
+from src.beat_net import HOP, MELS, SR, BeatNetLayers, load_weights
 
 FRAMES = 1400                 # 28 s per example, at ~50 frames a second
 BATCH = 16
-MIX = {"ballroom": 0.35, "guitarset": 0.2, "slakh": 0.45}
+MIX = {"ballroom": 0.24, "guitarset": 0.12, "slakh": 0.18, "gtzan": 0.46}  # shares of the examples
 REMIXES = 10                  # extra mixes per BabySlakh track, from its stems
 
 
@@ -62,6 +68,8 @@ def beats_of(path):
             places.append(1 if np.abs(bars - b).min() < 0.01 or not places else places[-1] + 1)
         return beats, np.array(places)
     table = np.loadtxt(path, ndmin=2)
+    if table.shape[1] < 2:
+        return np.zeros(0), np.zeros(0, int)
     return table[:, 0], table[:, 1].astype(int)
 
 
@@ -81,11 +89,19 @@ def training_songs(data):
     for t in sorted(glob.glob(f"{data}/slakh/babyslakh_16k/Track*")):
         if int(t[-5:]) % 2:
             yield "slakh", t, t, t + "/all_src.mid"
+    for w in sorted(glob.glob(f"{data}/gtzan/genres/*/*.wav")):
+        genre, number = os.path.basename(w).split(".")[:2]  # rock.00012.wav
+        annotation = f"{data}/gtzan_tempo_beat/beats/gtzan_{genre}_{number}.beats"
+        # (jazz.00054 is a broken file)
+        if int(number) < 70 and os.path.exists(annotation) and (genre, number) != ("jazz", "00054"):
+            yield "gtzan", genre, w, annotation
 
 
 def load(song):
     kind, group, path, annotation = song
     beats, places = beats_of(annotation)
+    if len(beats) < 8:
+        return kind, group, []
     if kind != "slakh":
         mels = [mel(librosa.load(path, sr=SR)[0])]
     else:
@@ -108,7 +124,8 @@ def load(song):
 
 def example(songs, rng):
     """A random stretch at 0.75-1.33 times its tempo, shifted in pitch, dulled, with a band masked."""
-    groups = songs[rng.choice(list(MIX), p=list(MIX.values()))]
+    shares = np.array([MIX[kind] for kind in songs])
+    groups = songs[rng.choice(list(songs), p=shares / shares.sum())]
     group = groups[list(groups)[rng.integers(len(groups))]]
     m, beats, places = group[rng.integers(len(group))]
     speed = float(np.exp(rng.uniform(np.log(0.75), np.log(1.33))))
@@ -145,6 +162,7 @@ def main():
     args.add_argument("data")
     args.add_argument("out")
     args.add_argument("--steps", type=int, default=2200)
+    args.add_argument("--start", help="weights (.npz) to train on from")
     args.add_argument("--limit", type=int, help="use only this many songs per data set (a quick check)")
     args = args.parse_args()
 
@@ -154,12 +172,15 @@ def main():
     songs = defaultdict(lambda: defaultdict(list))
     with Pool() as pool:
         for kind, group, examples in pool.imap(load, [s for v in chosen.values() for s in v[:args.limit]]):
-            songs[kind][group] += examples
+            if examples:
+                songs[kind][group] += examples
     print({kind: sum(map(len, groups.values())) for kind, groups in songs.items()}, flush=True)
 
     torch.manual_seed(0)
     rng = np.random.default_rng(0)
     net = BeatNetLayers(dropout=0.1)
+    if args.start:
+        load_weights(net, args.start)
     average = {k: v.clone() for k, v in net.state_dict().items()}
     optimizer = torch.optim.AdamW(net.parameters(), 3e-3, weight_decay=0.02)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 4e-3, total_steps=args.steps, pct_start=0.15)

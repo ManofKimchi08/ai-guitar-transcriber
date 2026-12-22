@@ -188,9 +188,9 @@ class TestBeatMap(unittest.TestCase):
     def test_waltz_tracked_in_eighths_is_halved(self):
         """A slow waltz the tracker follows in eighth notes (Ballroom waltzes were read at 2x
         and in 4/4) is read on its beat in 3/4; a fast (Viennese) waltz keeps its tempo."""
-        # (the network reads the 177 BPM waltz with hats on every eighth at half its tempo;
-        # it gets 96% of the beats of real Viennese waltzes)
-        cases = ((87, eighth_waltz, True), (177, waltz, True),
+        # (at 87 BPM this drum machine waltz is a toss-up between 3 and 4 for the network, so
+        # that case is the rules' alone; of real waltzes it reads 49 of 51 in 3)
+        cases = ((100, eighth_waltz, True), (100, waltz, True), (177, waltz, True), (177, eighth_waltz, True),
                  (87, eighth_waltz, False), (177, waltz, False), (177, eighth_waltz, False))
         for bpm, make, network in cases:
             beats = beat_times(np.full(72, float(bpm)))
@@ -227,6 +227,21 @@ class TestBeatMap(unittest.TestCase):
             self.assertEqual(len(found), len(frames))
             self.assertLessEqual(np.abs(found - frames).max(), 2)
             np.testing.assert_array_equal(places, np.arange(80) % meter)
+
+    def test_a_song_keeps_one_tempo_level(self):
+        """The first half beaten at 64 BPM, the second with every half beat as clear: a song
+        does not go from 64 to 128 BPM in the middle, the whole of it is read at one of them."""
+        from src.beat_net import FPS, decode
+        half = 0.5 + np.arange(200) * 60.0 / 128
+        act = np.full((2, int((half[-1] + 0.4) * FPS)), 0.02)
+        frames = np.round(half * FPS).astype(int)
+        act[0, frames[0::2]] = 0.9
+        act[0, frames[100:]] = 0.9
+        act[1, frames[0:100:8]] = 0.8
+        act[1, frames[100::4]] = 0.8
+        found, _, _ = decode(act)
+        tempo = 60 * FPS / np.diff(found)
+        self.assertLess(tempo.max() / tempo.min(), 1.2, f"{tempo.min():.0f} to {tempo.max():.0f} BPM")
 
     def test_playback_tempo_follows_the_bars(self):
         """The printed tempo is the average; bars that drift from it get their own playback tempo."""

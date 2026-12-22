@@ -4,14 +4,14 @@ A small convolutional network (270,000 weights, 0.5 MB in beat_net.npz) hears wh
 beats and the bars' first beats fall, and a dynamic-programming search then finds the
 steady run of beats, in bars of 3 or 4, that explains the whole song best.
 
-Trained from scratch for this project on Ballroom (4 in 5 excerpts of every dance),
-GuitarSet (without player 05 and the third chord progressions) and half of BabySlakh with
-remixes of its stems (training/train_beat_net.py). Beat F on songs it never saw, against the rules in beat_map.py as
-they were in v1.5.1:
-  MDB-Drums, 23 band recordings (a data set not used in training)   0.85 -> 0.94
-  Ballroom, 138 dance excerpts                                      0.76 -> 0.92
-  GuitarSet, 20 guitar recordings                                   0.43 -> 0.58 (within chance)
-  BabySlakh, 10 band mixes                                          0.80 -> 0.75 (within chance)
+Trained from scratch for this project (training/train_beat_net.py) on Ballroom, GuitarSet,
+half of BabySlakh with remixes of its stems, and GTZAN's real records. On songs kept out of
+the training, beats (F) and first beats of the bar (F), against the rules of v1.5.1:
+  GTZAN, 199 excerpts of records in ten genres   0.747 -> 0.865    0.411 -> 0.634
+  MDB-Drums, 23 band recordings                  0.847 -> 0.943    0.445 -> 0.675
+  Ballroom, 138 dance excerpts                   0.763 -> 0.930    0.500 -> 0.806
+  GuitarSet, 20 recordings of a guitar alone     0.434 -> 0.672    0.250 -> 0.541
+  BabySlakh, 10 band mixes                       0.795 -> 0.773    0.715 -> 0.736 (within chance)
 """
 
 import os
@@ -27,10 +27,11 @@ HOP = 220
 MELS = 64
 FPS = SR / (2 * HOP)      # the network works on pairs of spectrogram frames, ~50 a second
 MIN_BPM, MAX_BPM = 48, 230
-# Search costs, set on the held-out songs other than MDB-Drums
+# Search costs, set on 100 excerpts of GTZAN used for nothing else
 TEMPO_CHANGE_COST = 60.0  # per beat, times |log(interval / previous interval)|
 TEMPO_PRIOR_COST = 4.0    # per second, times (octaves from TEMPO_CENTER)^2: without it the
-TEMPO_CENTER = 115.0      # search took twice (215) or half (55) the tempo of clear 110 BPM songs
+TEMPO_CENTER = 130.0      # search took twice or half the tempo of clear 110 BPM songs
+LEVEL_JUMP_TOLERANCE = 0.08  # how near 1.5, 2 or 3 times the tempo counts as a changed level
 
 _net = None
 
@@ -69,14 +70,13 @@ class BeatNetLayers(nn.Module):
         return self.h(self.t(self.p(self.f(self.bn(x)[:, None]).flatten(1, 2))))
 
 
-def _load():
-    net = BeatNetLayers()
-    with np.load(WEIGHTS) as data:
+def load_weights(net: BeatNetLayers, path: str = WEIGHTS) -> BeatNetLayers:
+    with np.load(path) as data:
         weights = {k: torch.from_numpy(data[k].astype(np.float32)) for k in data.files}
     missing, unexpected = net.load_state_dict(weights, strict=False)
     if unexpected or any("num_batches" not in k for k in missing):
-        raise ValueError(f"{WEIGHTS} does not fit the network")
-    return net.eval()
+        raise ValueError(f"{path} does not fit the network")
+    return net
 
 
 def activations(y: np.ndarray) -> np.ndarray:
@@ -84,7 +84,7 @@ def activations(y: np.ndarray) -> np.ndarray:
     import librosa
     global _net
     if _net is None:
-        _net = _load()
+        _net = load_weights(BeatNetLayers()).eval()
     y = y / (np.abs(y).max() + 1e-6)
     mel = librosa.feature.melspectrogram(y=y, sr=SR, n_fft=1024, hop_length=HOP, n_mels=MELS, fmin=30, fmax=10000,
                                          power=1.0)
@@ -124,17 +124,12 @@ def _best_paths(beat, down, rest, shortest, longest, tempo_cost, meter):
 _compiled = None
 
 
-def decode(act: np.ndarray, meters=(3, 4), bpm: float = None):
-    """
-    The run of beats that explains the activations best: (beat frames, each beat's place in
-    its bar from 0, beats per bar), or None when the recording is too short for one.
-    With `bpm`, only tempos within 8% of it are considered.
-    """
+def _search(act: np.ndarray, meters, slowest: float, fastest: float, center: float):
+    """(score, beat frames, places in the bar, beats per bar) of the best run between two tempos, or None."""
     global _compiled
     if _compiled is None:
         import numba  # comes with librosa
         _compiled = numba.njit(fastmath=True)(_best_paths)
-    slowest, fastest = (bpm / 1.08, bpm * 1.08) if bpm else (MIN_BPM, MAX_BPM)
     shortest, longest = int(60 * FPS / fastest), int(np.ceil(60 * FPS / slowest))
     frames = act.shape[1]
     if frames <= 2 * longest:
@@ -146,7 +141,6 @@ def decode(act: np.ndarray, meters=(3, 4), bpm: float = None):
     down = np.log(p_down).astype(np.float32)
     rest = np.concatenate([[0.0], np.cumsum(np.log(1 - p_beat))]).astype(np.float32)
     seconds = np.arange(shortest, longest + 1) / FPS
-    center = bpm or TEMPO_CENTER
     tempo_cost = (TEMPO_PRIOR_COST * seconds * np.log2(60 / seconds / center) ** 2).astype(np.float32)
 
     best = None
@@ -167,6 +161,31 @@ def decode(act: np.ndarray, meters=(3, 4), bpm: float = None):
             t, b, i = t - shortest - i, (b - 1) % meter, previous
         path = np.array(path[::-1])
         best = (total, path[:, 0], path[:, 1], meter)
+    return best
+
+
+def decode(act: np.ndarray, meters=(3, 4), bpm: float = None):
+    """
+    The run of beats that explains the activations best: (beat frames, each beat's place in
+    its bar from 0, beats per bar), or None when the recording is too short for one.
+    With `bpm`, only tempos within 8% of it are considered.
+    """
+    if bpm:
+        best = _search(act, meters, bpm / 1.08, bpm * 1.08, bpm)
+        return best and best[1:]
+    best = _search(act, meters, MIN_BPM, MAX_BPM, TEMPO_CENTER)
+    if best is None:
+        return None
+    if len(best[1]) > 24:
+        # A song that goes from 64 to 128 BPM has not sped up, the search has changed its
+        # mind about what a beat is (1 of 20 full-length songs): hold it to one of the two
+        tempo = 60 * FPS / np.convolve(np.diff(best[1]), np.ones(8) / 8, mode="valid")
+        slow, fast = float(tempo.min()), float(tempo.max())
+        if any(abs(fast / slow / ratio - 1) < LEVEL_JUMP_TOLERANCE for ratio in (1.5, 2.0, 3.0)):
+            steady = [_search(act, meters, t / 1.2, t * 1.2, TEMPO_CENTER) for t in (slow, fast)]
+            steady = [s for s in steady if s is not None]
+            if steady:
+                best = max(steady, key=lambda s: s[0])
     return best[1:]
 
 
