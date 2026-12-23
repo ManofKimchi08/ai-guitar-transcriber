@@ -3,6 +3,7 @@ Trains src/drum_net.npz, the network src/drum_net.py finds drum hits with. The a
 need this file; it is here so the network can be trained again, with more music.
 
     python training/train_drum_net.py DATA_DIR OUT.npz [--steps 3000] [--start WEIGHTS.npz]
+                                       [--average WEIGHTS.npz ...]
 
 DATA_DIR holds:
     star/<mtg-jamendo|ismir04>/{annotation,audio/...}   the "training" folder of STAR Drums,
@@ -13,14 +14,20 @@ DATA_DIR holds:
         MDB-Drums: leave them out.
     egmd/*.parquet      E-GMD, 43 electronic kits played by drummers (CC BY 4.0),
         huggingface.co/datasets/turian/E-GMD; 10 of its 287 files, 11 hours, were used
+    rendered/*.{flac,json}  700 performances on acoustic kits (training/render_drums.py)
     guitarset/mic/*.wav zenodo.org/records/3371780, 60 files, as more non-drum sound
     mixes/*.json, separated/htdemucs_6s/*/drums.wav     band mixes made of the above and taken
         apart again by Demucs, as the app hears drums (training/make_drum_mixes.py)
 
-100 steps take 75 seconds on 4 CPU cores. The network in the app had five runs, 13,500 steps in
+100 steps take 80 seconds on 4 CPU cores. The network in the app had six runs, 16,500 steps in
 all, each from the weights of the one before (--start) and on more data; what this file does is
-the last. Kept out of training: 8% of the STAR songs and E-GMD's validation and test
-performances, which with IDMT-SMT-Drums chose the run and the thresholds in src/drum_net.py.
+the last. Its weights are the mean of the third, fifth and sixth run's (--average), which was
+better than any of them: the third knew crashes best, the later ones hats and toms.
+
+Never trained on, but used to choose the runs and the thresholds in src/drum_net.py: 8% of the
+STAR songs, E-GMD's validation and test performances, IDMT-SMT-Drums, and ENST-Drums
+(zenodo.org/records/21506051), three drummers on their own kits. ENST-Drums is for research
+only (CC BY-NC-ND), which the app's MIT license is not: do not train the app's weights on it.
 MDB-Drums (github.com/CarlSouthall/MDBDrums) was used for testing only.
 """
 
@@ -52,7 +59,7 @@ from src.drum_net import MELS, OUTPUTS, SR, DrumNetLayers, spectrogram
 FRAMES = 800              # 8 s per example
 BATCH = 16
 # Shares of the examples; "original" are STAR's separated original drums
-MIX = {"synthesized": 0.28, "egmd": 0.24, "original": 0.12, "mixes": 0.36}
+MIX = {"synthesized": 0.17, "egmd": 0.15, "original": 0.08, "rendered": 0.24, "mixes": 0.36}
 RARE = {"open", "tom", "crash", "ride"}                       # a third of the examples hold one of these
 STAR = {"BD": ["kick"], "SD": ["snare"], "SS": ["snare"], "CHH": ["hat"], "PHH": ["hat"], "OHH": ["hat", "open"],
         "HT": ["tom", "high_tom"], "MT": ["tom"], "LT": ["tom", "low_tom"], "CRC": ["crash"], "SPC": ["crash"],
@@ -66,7 +73,7 @@ POSITIVE_WEIGHT = {"kick": 2, "snare": 2.5, "hat": 2, "open": 4, "tom": 3, "high
 # Hearing the first where only one of the others was struck is a mistake that counts this much
 # more. Without it, rides lit up the crash as well (1 in 4 crashes written was one).
 CONFUSED = {"crash": (("ride",), 4), "ride": (("crash",), 4), "hat": (("ride", "crash", "snare"), 3),
-            "tom": (("kick", "snare"), 2)}
+            "tom": (("kick", "snare"), 3)}
 
 
 def loudness_spectrum(y, sr):
@@ -116,6 +123,12 @@ def mix(path):
     return "mixes", about["kit"], loudness_spectrum(*sf.read(drums, dtype="float32")), hits
 
 
+def rendered(path):
+    with open(path) as f:
+        hits = json.load(f)["hits"]
+    return "rendered", "rendered", loudness_spectrum(*sf.read(path[:-5] + ".flac", dtype="float32")), hits
+
+
 def guitar(path):
     return "rest", path, loudness_spectrum(*sf.read(path, dtype="float32")), []
 
@@ -128,9 +141,9 @@ def stretch(songs, rng):
     """Eight seconds of a random song: (linear spectrogram, targets, weights)."""
     kinds = [k for k in MIX if songs[k]]
     share = np.array([MIX[k] for k in kinds])
-    groups = songs[kinds[rng.choice(len(kinds), p=share / share.sum())]]
+    kind = kinds[rng.choice(len(kinds), p=share / share.sum())]
+    groups = songs[kind]
     group = groups[list(groups)[rng.integers(len(groups))]]
-    kind_is_original = groups is songs["original"]
     mel, hits = group[rng.integers(len(group))]
     last = max(0, mel.shape[1] - FRAMES)
     start = int(rng.integers(0, last + 1))
@@ -158,13 +171,14 @@ def stretch(songs, rng):
         for row in rows:
             weight[row, a:b][target[row, a:b] == 0] = 0
     near = {d: np.convolve(target[OUTPUTS.index(d)] == 1, np.ones(7), "same") > 0 for d in OUTPUTS}
-    # Nobody strikes both at once: the transcriber behind STAR's labels was unsure (1,800 strokes)
-    both = near["crash"] & near["ride"]
+    # Both at once is rare: the transcriber behind STAR's labels was unsure (1,800 strokes)
+    both = near["crash"] & near["ride"] & (kind not in ("egmd", "rendered"))
     for d in ("crash", "ride"):
         weight[OUTPUTS.index(d), both] = 0
     for d, (others, factor) in CONFUSED.items():
         weight[OUTPUTS.index(d)] *= np.where(np.any([near[o] for o in others], axis=0) & ~near[d], factor, 1)
-    if kind_is_original:  # its labels are not to be trusted on cymbals
+    weight[OUTPUTS.index("crash")] *= np.where((near["hat"] | near["kick"]) & ~near["crash"] & ~near["ride"], 2, 1)
+    if kind == "original":  # its labels are not to be trusted on cymbals
         weight[[OUTPUTS.index("crash"), OUTPUTS.index("ride")]] = 0
     return np.pad(x, ((0, 0), (0, FRAMES - n))), target, weight
 
@@ -210,6 +224,7 @@ def main():
     parser.add_argument("out")
     parser.add_argument("--steps", type=int, default=3000)
     parser.add_argument("--start", help="weights (.npz) to train on from")
+    parser.add_argument("--average", nargs="+", default=[], help="weights (.npz) to average the result with")
     parser.add_argument("--limit", type=int, help="use only this many files of each kind (a quick check)")
     args = parser.parse_args()
 
@@ -220,6 +235,7 @@ def main():
     guitars = random.Random(0).sample(guitars, min(60, len(guitars)))[:args.limit]
     with Pool() as pool:
         loaded = pool.map(star_song, star, chunksize=4) + pool.map(guitar, guitars)
+        loaded += pool.map(rendered, sorted(glob.glob(f"{args.data}/rendered/*.json"))[:args.limit])
         loaded += pool.map(mix, sorted(glob.glob(f"{args.data}/mixes/*.json"))[:args.limit])
         for part in pool.imap(egmd_file, sorted(glob.glob(f"{args.data}/egmd/*.parquet"))[:args.limit]):
             loaded += part
@@ -257,6 +273,9 @@ def main():
         losses.append(loss.item())
         if step % 100 == 0 or step == args.steps:
             print(step, round(float(np.mean(losses[-100:])), 4), flush=True)
+    others = [np.load(path) for path in args.average]
+    average = {k: (v + sum(torch.from_numpy(o[k].astype(np.float32)) for o in others)) / (1 + len(others))
+               if v.is_floating_point() else v for k, v in average.items()}
     np.savez_compressed(args.out, **{k: v.numpy().astype(np.float32 if "running_" in k else np.float16)
                                      for k, v in average.items() if "num_batches" not in k})
 

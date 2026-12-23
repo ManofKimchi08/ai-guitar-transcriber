@@ -3,7 +3,7 @@ Makes band mixes with known drums for training/train_drum_net.py. The app never 
 drum track, only what Demucs separates from a mix (duller, toms thinned out, other instruments
 leaking in), so part of the training is done on just that:
 
-    python training/make_drum_mixes.py DATA_DIR [--count 200]
+    python training/make_drum_mixes.py DATA_DIR [--count 280]
     python -m demucs.separate -n htdemucs_6s --shifts 0 -o DATA_DIR/separated DATA_DIR/mixes/*.wav
 
 DATA_DIR is described in train_drum_net.py. Each mix is 50 s of a drum performance, the stretch
@@ -60,6 +60,12 @@ def egmd_performances(data):
                                                                    for i in midi.instruments for n in i.notes]
 
 
+def rendered_performances(data):
+    for path in sorted(glob.glob(f"{data}/rendered/*.json")):
+        with open(path) as f:
+            yield "rendered", path[:-5] + ".flac", json.load(f)["hits"]
+
+
 def richest_stretch(hits):
     """(worth, start) of the 50 s with the most ride, crash and tom strokes."""
     def worth(start):
@@ -75,18 +81,18 @@ def level(y):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("data")
-    parser.add_argument("--count", type=int, default=200)
+    parser.add_argument("--count", type=int, default=280)
     args = parser.parse_args()
     rests = sorted(glob.glob(f"{args.data}/star/*/audio/non_drum/*.flac"))
     os.makedirs(f"{args.data}/mixes", exist_ok=True)
     made = 0
-    for performances in (star_performances, egmd_performances):
+    for performances in (star_performances, egmd_performances, rendered_performances):
         best = []
         for kit, source, hits in performances(args.data):
             if len(hits) > 30:
                 worth, start = richest_stretch(hits)
                 best.append((worth, len(best), -start, kit, source, hits))
-                best = sorted(best, key=lambda b: (-b[0], b[1]))[:args.count // 2]  # (E-GMD's audio is in memory)
+                best = sorted(best, key=lambda b: (-b[0], b[1]))[:args.count // 3]  # (E-GMD's audio is in memory)
         for _, _, start, kit, source, hits in best:
             rng = np.random.default_rng(made)
             drums = audio(io.BytesIO(source) if isinstance(source, bytes) else source)
