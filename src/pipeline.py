@@ -17,6 +17,7 @@ from src.drum_transcriber import transcribe_drums
 from src.pitch_transcriber import transcribe_pitch, transcribe_guitar
 from src.tab_builder import build_musicxml_score
 from src.beat_map import analyze_beat_map
+from src.retime import new_state, save_state
 from src.youtube_downloader import download_youtube_audio
 from src.pdf_exporter import export_score_to_pdf
 
@@ -352,6 +353,12 @@ def run_pipeline(
         lyrics=vocal_lyrics
     )
     log(f"  ✓ MusicXML 악보: {os.path.basename(score_xml)}")
+    # What the score was made from, so its tempo and bars can be corrected later (src/retime.py)
+    try:
+        save_state(score_xml, new_state(score_xml, song_title, selected_parts, midi_paths, beat_map,
+                                        audio=input_path, lyrics=vocal_lyrics))
+    except OSError as e:
+        log(f"  ! 템포 정보를 저장하지 못했습니다 (악보는 그대로 생성): {e}")
 
     pdf_path = export_score_to_pdf(score_xml, style=style)
     if pdf_path:

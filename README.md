@@ -11,9 +11,9 @@
 [![Windows](https://github.com/ManofKimchi08/ai-guitar-transcriber/actions/workflows/windows.yml/badge.svg)](https://github.com/ManofKimchi08/ai-guitar-transcriber/actions/workflows/windows.yml)
 [![Release](https://img.shields.io/github/v/release/ManofKimchi08/ai-guitar-transcriber)](https://github.com/ManofKimchi08/ai-guitar-transcriber/releases/latest)
 
-**음악 파일(MP3/WAV/FLAC) 및 유튜브 링크를 입력받아 AI로 밴드 악기(드럼, 베이스, 리듬/리드 기타)와 보컬을 분리하고, 타브(TAB)·오선보 악보와 가사를 MusicXML/PDF로 자동 생성하며, 가상 프렛보드에서 동음이현 대안 운지를, 가사 수정 창에서 가사를 고칠 수 있는 All-in-One 로컬 데스크톱 애플리케이션입니다.**
+**음악 파일(MP3/WAV/FLAC) 및 유튜브 링크를 입력받아 AI로 밴드 악기(드럼, 베이스, 리듬/리드 기타)와 보컬을 분리하고, 타브(TAB)·오선보 악보와 가사를 MusicXML/PDF로 자동 생성하며, 가상 프렛보드에서 동음이현 대안 운지를, 수정 창에서 가사·템포·드럼을 고칠 수 있는 All-in-One 로컬 데스크톱 애플리케이션입니다.**
 
-An end-to-end AI music transcription suite that isolates band instruments (Drums, Bass, Rhythm/Lead Guitar) and vocals from audio or YouTube, transcribes pitch, chords, drums and lyrics, exports MusicXML & PDF scores (TAB and standard notation), and provides an interactive virtual fretboard editor and a lyrics editor.
+An end-to-end AI music transcription suite that isolates band instruments (Drums, Bass, Rhythm/Lead Guitar) and vocals from audio or YouTube, transcribes pitch, chords, drums and lyrics, exports MusicXML & PDF scores (TAB and standard notation), and provides an interactive virtual fretboard editor plus lyrics, tempo and drum editors.
 
 </div>
 
@@ -87,7 +87,30 @@ An end-to-end AI music transcription suite that isolates band instruments (Drums
 
 ---
 
+### 5. 템포 수정 창과 드럼 보정 창
+> 박자나 드럼이 잘못 적힌 악보를 다시 채보하지 않고 몇 초 만에 고칩니다. 템포 수정 창에서는 빠르기·마디 시작·박자를, 드럼 보정 창에서는 곡 전체의 크래시·라이드·하이햇·탐을 바꿉니다.
+
+<div align="center">
+  <img src="docs/images/tempo_editor.png" alt="템포 수정 창" width="410"/>
+  <img src="docs/images/drum_fix.png" alt="드럼 보정 창" width="430"/>
+</div>
+
+---
+
 ## 📝 최신 업데이트 내역 (Release Notes & Changelog)
+
+### 🏷️ Version 1.6.0 (2026-12-23) - 박자와 드럼을 새 모델로, 템포·드럼을 직접 고치는 창
+
+> **태그 (Tags):** `v1.6.0`, `drum-transcription`, `beat-tracking`, `tempo-editor`
+> 전체 릴리즈 노트: [docs/releases/v1.6.0.md](docs/releases/v1.6.0.md)
+
+처음 보는 밴드 곡 23개(MDB-Drums)의 정답과 비교한 값입니다.
+
+- **드럼:** 새로 학습한 신경망이 타격을 찾습니다. 전체 F 0.64 → 0.85, 스네어 0.55 → 0.80, 하이햇 0.69 → 0.87이고, 탐도 적습니다.
+- **박자:** 박과 마디 첫 박도 신경망이 찾습니다. 박 F 0.85 → 0.94, 마디 첫 박 0.45 → 0.68입니다.
+- **템포 수정 창:** ×2·÷2, 마디 시작 옮기기, 3·4박, BPM 입력으로 악보만 몇 초 만에 다시 만듭니다.
+- **드럼 보정 창:** "이 곡의 크래시는 모두 라이드로"처럼 곡 전체를 한 번에 바꾸거나 지웁니다.
+- **업데이트할 때:** `src` 폴더와 `app_gui.py`를 둘 다 덮어쓰세요.
 
 ### 🏷️ Version 1.5.1 (2026-11-22) - 리듬 기타 탭을 칠 수 있게
 
@@ -207,7 +230,7 @@ Slakh·GuitarSet·IDMT·MDB-Drums·Ballroom의 정답과 비교하고, PC에서 
 - **TorchCREPE 심층 신경망 (베이스·보컬)**: 360-bin Viterbi 디코딩으로 옥타브 건너뜀(Octave Jump)과 고스트 노트를 막습니다.
 - **basic-pitch가 없을 때**: 리드 기타는 TorchCREPE로, 리듬 기타는 CQT 크로마 코드 인식(개방현·바레 보이싱)으로 채보합니다.
 - **충돌 방지(Collision-free) 현 할당**: 화음 구성음 간 동일 줄 충돌을 자동 회피하여 실제 연주 가능한 타브 운지 계산.
-- **드럼 분류**: 주파수 대역별 어택(음량이 급히 오르는 순간)으로 킥·스네어·클로즈/오픈 하이햇·크래시를 구분합니다. 약하게 친 타격도 잡고, 울리는 심벌 아래의 스네어·하이햇, 다른 악기 소리가 섞인 경우도 견딥니다 (합성 비트 기준 F1 0.99, 타이밍 오차 ±20ms 이내). 크래시가 울리는 동안의 하이햇은 고음 대역만 따로 오른 것만 인정해, 크래시 소리의 일렁임을 하이햇으로 착각하지 않습니다.
+- **드럼 신경망** (`src/drum_net.py`): 킥·스네어·클로즈/오픈 하이햇·탐·크래시·라이드의 타격을 직접 찾는 작은 신경망(0.8MB)입니다. Demucs로 분리한 드럼으로도 학습했습니다. 처음 보는 밴드 곡 23개에서 전체 F 0.85입니다. 크래시와 라이드를 서로 바꿔 적는 곡이 있어, 드럼 보정 창에서 곡 전체를 한 번에 고칠 수 있습니다. 신경망을 쓸 수 없으면 주파수 대역별 어택 규칙이 대신합니다.
 
 ### 3. 🎸 실시간 인터랙티브 프렛보드 에디터 (`src/fretboard_gui.py`)
 - **22프렛 가상 기타/베이스 지판 제공**: 마디 및 음표 선택 시 지판 위에 현재 위치 및 모든 대안 운지(동음이현)가 하이라이트.
@@ -219,7 +242,7 @@ Slakh·GuitarSet·IDMT·MDB-Drums·Ballroom의 정답과 비교하고, PC에서 
 - **악보 정보 완비**: 템포, 자동 추정한 조표, 기타·베이스 줄 튜닝과 음표별 줄/프렛, 표준 드럼 기보(킥·스네어·하이햇 위치와 x 머리)가 함께 기록됩니다.
 - **박자 정렬**: 곡의 첫 강박에 마디선을 맞추고, 마디를 넘는 음은 붙임줄로 이어 표기합니다.
 - **템포 변화 따라가기**: 박 하나하나의 위치(박 지도)를 따라 마디선을 그어, 클릭 없이 녹음해 템포가 빨라지거나 흔들리는 곡에서도 음표가 제 마디·박에 적힙니다 (템포가 ±8~15% 변하는 합성 곡에서 제자리 음표 24~55% → 100%). 악보에는 평균 템포를 표시하고, 재생 템포는 마디마다 따라갑니다.
-- **템포 두 배/절반 오인식 보정**: 하이햇 8분음표를 박으로 잡거나(두 배), 빠른 곡을 절반 속도로 잡는 경우를 박 사이 음량과 킥·스네어 교대 패턴으로 판별합니다 (68~190 BPM 합성 곡 12개 중 옥타브 정답 6개 → 12개).
+- **박 신경망** (`src/beat_net.py`): 박과 마디 첫 박을 작은 신경망(0.5MB)으로 찾고, 곡 전체를 가장 잘 설명하는 3박 또는 4박의 흐름을 고릅니다. 처음 보는 밴드 곡 23개에서 박 F 0.94, 마디 첫 박 0.68입니다. 두 배·절반 빠르기나 마디 시작이 다르면 템포 수정 창에서 고칩니다.
 - **32분음표 지원**: 평소에는 16분음표 격자에 맞춰 연주 타이밍의 흔들림이 악보를 어지럽히지 않게 하고, 빠른 속주나 드럼 롤처럼 정말 빠른 박에서만 32분음표로 적습니다 (예전에는 이런 음이 빠졌습니다).
 - **셋잇단음표와 박자표**: 음표가 박을 셋으로 나누는 박은 셋잇단음표(괄호 3)로 적고, 거의 모든 박이 그런 곡(셔플, 6/8 발라드)은 12/8·6/8 같은 겹박자로 적습니다. 왈츠처럼 3박마다 반복되는 곡은 3/4로 적습니다 (셋잇단음표가 섞인 합성 멜로디의 제자리 음표 78% → 98~100%, 셔플 50% → 100%, 합성 왈츠 5곡 모두 3/4).
 - **LilyPond 변환 엔진** (별도 설치): 복잡한 타브 표기 및 쉼표(Rest) 정규화를 거쳐 인쇄 품질의 고해상도 벡터 PDF 자동 생성.
@@ -230,7 +253,7 @@ Slakh·GuitarSet·IDMT·MDB-Drums·Ballroom의 정답과 비교하고, PC에서 
 - **가사 수정 창**: 잘못 인식된 가사를 음표별로 고치고 PDF를 바로 다시 만들 수 있습니다.
 
 ### 6. 🖥️ 곡 목록 · 변환 · 결과가 한 화면에 있는 GUI (`app_gui.py`)
-- **곡 목록**: 변환한 곡을 최신순으로 보여 주고(검색 가능), 고른 곡의 PDF·악보 열기, 운지·가사 수정을 바로 할 수 있습니다.
+- **곡 목록**: 변환한 곡을 최신순으로 보여 주고(검색 가능), 고른 곡의 PDF·악보 열기, 운지·가사·템포·드럼 수정을 바로 할 수 있습니다.
 - **단계별 진행 표시와 취소**: 음원 분리부터 PDF까지 각 단계의 상태와 걸린 시간을 보여 주고, 도중에 취소할 수 있습니다.
 - **설정 기억, 라이트/다크**: 마지막으로 고른 옵션을 기억하고, Windows의 라이트/다크 설정을 따릅니다.
 
@@ -275,7 +298,7 @@ winget install Musescore.Musescore
    - `오선보`: 일반 5선 음표 악보
    - `TAB + 오선보`: 상단 오선보와 하단 타브 악보가 쌍으로 표기된 마스터 총보
 2. **악기 파트 선택 (누르면 켜지고 꺼지는 버튼)**:
-   - 🥁 **드럼**: 킥/스네어/하이햇(클로즈·오픈)/크래시 비트 악보
+   - 🥁 **드럼**: 킥/스네어/하이햇(클로즈·오픈)/탐/크래시/라이드 비트 악보
    - 🎸 **베이스**: 저음역 4현 타브 악보
    - 🎸 **리듬 기타**: 백킹 코드 화음 6현 타브 악보
    - 🎸 **리드 기타**: 멜로디 및 솔로 6현 타브 악보
@@ -316,6 +339,16 @@ winget install Musescore.Musescore
 1. 곡을 고른 뒤 **`[가사 수정]`** 버튼을 클릭합니다.
 2. 마디를 넘기며 음표마다 한 음절씩 고칩니다. 단어가 다음 음표로 이어지면 끝에 `-`를 붙입니다 (예: `beau-` `ti-` `ful`). 칸을 비우면 그 음표의 가사가 지워집니다.
 3. 아래 **전체 가사** 창에서 결과를 확인하고, **`[📄 PDF 갱신 및 열기]`** 로 가사가 반영된 악보를 다시 만듭니다.
+
+### Step 7: 템포·박자 수정과 드럼 보정
+둘 다 고른 뒤 **`[악보 다시 만들기]`** 를 눌러야 악보에 반영되고, 몇 초면 끝납니다. 언제든 처음 결과로 되돌릴 수 있습니다. 운지나 가사를 직접 고친 악보는 `scores/backup`에 보관한 뒤 다시 만들므로, **템포와 드럼을 먼저 고치고 운지와 가사를 나중에** 고치세요.
+
+- **`[템포 수정]`**
+  1. **박 들어보기**로 딸깍 소리가 박과 맞는지 듣습니다.
+  2. 음표가 너무 촘촘하면 `×2`, 너무 느슨하면 `÷2`를 누릅니다. 마디선이 어긋났으면 한 박씩 옮깁니다. BPM을 알면 적어서 다시 찾을 수도 있습니다.
+- **`[드럼 보정]`**
+  1. 드럼마다 몇 개 적혔는지 보고 **듣기**를 누릅니다. '삑' 소리가 나는 곳이 그 드럼으로 적힌 소리입니다.
+  2. 다른 드럼이면 무엇으로 바꿀지 고릅니다. 고른 대로 곡 전체가 바뀝니다. 드럼이 없는 곡은 드럼 파트를 뺄 수 있습니다.
 
 ---
 
@@ -399,8 +432,14 @@ ai_band_transcriber/
 │   ├── guitar_splitter.py     # 스테레오 위치(센터 추출) 기반 Lead / Rhythm 기타 분리
 │   ├── pitch_transcriber.py   # 기타 basic-pitch 다성 인식, 베이스·보컬 TorchCREPE F0 추적
 │   ├── chord_recognizer.py    # CQT 크로마 기반 기타 코드 인식기 (basic-pitch가 없을 때)
-│   ├── drum_transcriber.py    # 대역별 어택 기반 드럼 트랜스크라이버 (킥/스네어/하이햇/크래시)
-│   ├── beat_map.py            # 박 지도: 박마다의 위치, 템포 옥타브, 3/4·4/4, 첫 강박
+│   ├── drum_transcriber.py    # 드럼 채보 (신경망, 쓸 수 없으면 대역별 어택 규칙)
+│   ├── drum_net.py / .npz     # 드럼 타격을 찾는 신경망과 가중치
+│   ├── beat_map.py            # 박 지도: 박마다의 위치, 3/4·4/4, 첫 강박
+│   ├── beat_net.py / .npz     # 박과 마디 첫 박을 찾는 신경망과 가중치
+│   ├── retime.py              # 다시 채보하지 않고 악보만 다시 만들기 (템포·박자 수정)
+│   ├── drum_fix.py            # 곡 전체의 드럼 바꾸기·지우기
+│   ├── score_dialog.py        # 템포 수정·드럼 보정 창의 공통 부분
+│   ├── tempo_gui.py / drum_gui.py  # 템포 수정 창 / 드럼 보정 창
 │   ├── tab_builder.py         # 충돌 회피 알고리즘 기반 타브 악보 빌더
 │   ├── fretboard_editor.py    # MusicXML DOM 운지 변경 및 동음이현 탐색기
 │   ├── fretboard_gui.py       # 22프렛 가상 프렛보드 인터랙티브 GUI
@@ -411,7 +450,7 @@ ai_band_transcriber/
 │   └── youtube_downloader.py  # yt-dlp 유튜브 고음질 오디오 다운로더
 │
 ├── docs/                      # 문서 및 스크린샷 에셋
-│   ├── releases/                  # 버전별 릴리즈 노트 (v1.3.0.md, v1.4.0.md, v1.5.0.md, v1.5.1.md ...)
+│   ├── releases/                  # 버전별 릴리즈 노트 (v1.3.0.md, v1.4.0.md, v1.5.1.md, v1.6.0.md ...)
 │   └── images/
 │       ├── one_click_setup.png    # 원클릭 실행 & 자동 설치 안내
 │       ├── gui_main.png           # 메인 GUI (다크 모드, 예시 곡)
@@ -419,8 +458,11 @@ ai_band_transcriber/
 │       ├── score_full_preview.png # 총보 예시 (오선보 + TAB + 가사)
 │       ├── tab_score_preview.png  # TAB 악보 예시
 │       ├── fretboard_editor.png   # 가상 프렛보드 운지 편집기
-│       └── lyrics_editor.png      # 가사 수정 창
+│       ├── lyrics_editor.png      # 가사 수정 창
+│       ├── tempo_editor.png       # 템포 수정 창
+│       └── drum_fix.png           # 드럼 보정 창
 │
+├── training/                  # 박·드럼 신경망의 학습 코드 (앱 실행에는 필요 없음)
 └── tests/                     # 단위 테스트 및 검증 스크립트
 ```
 
@@ -435,3 +477,8 @@ ai_band_transcriber/
 ## 📄 라이선스 (License)
 
 본 프로젝트는 MIT License를 따릅니다. 세부 사항은 [LICENSE](LICENSE) 파일을 참조하십시오.
+
+박과 드럼 신경망은 공개 데이터로 학습했습니다. 앱에는 학습한 가중치만 들어 있고 음원은 없습니다. 자세한 출처와 이용 조건은 `training/` 폴더의 코드에 있습니다.
+- **드럼**: [STAR Drums](https://zenodo.org/records/15690078) (Weber et al.), [E-GMD](https://magenta.tensorflow.org/datasets/e-gmd) (Callender et al., CC BY 4.0), [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) (Gillick et al., CC BY 4.0), [StemGMD](https://zenodo.org/records/7882857) (Mezza et al., CC BY 4.0), [GuitarSet](https://zenodo.org/records/3371780) (Xi et al.)
+- **박**: [Ballroom](https://github.com/CPJKU/BallroomAnnotations), GuitarSet, [BabySlakh](https://zenodo.org/records/4603870) (Manilow et al.), [GTZAN](https://github.com/TempoBeatDownbeat/gtzan_tempo_beat)
+- 자동 시험용 연주 두 조각(`tests/data`)은 E-GMD에서 가져왔습니다(CC BY 4.0).

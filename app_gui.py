@@ -23,8 +23,10 @@ sys.path.insert(0, PROJECT_DIR)
 
 from src.pipeline import run_pipeline, is_url, VRAM_PROFILES, vram_profile_for
 from src.cancellation import PipelineCancelled
+from src.drum_gui import DrumFixDialog
 from src.fretboard_gui import FretboardEditorDialog
 from src.lyrics_gui import LyricsEditorDialog
+from src.tempo_gui import TempoEditorDialog
 from src.gui_state import load_settings, save_settings, find_songs, matching_pdf
 from src import ui_theme as theme
 
@@ -252,14 +254,17 @@ class BandTranscriberApp(ctk.CTk):
 
         buttons = ctk.CTkFrame(card, fg_color="transparent")
         buttons.pack(fill="x", padx=14, pady=(10, 14))
-        buttons.grid_columnconfigure((0, 1, 2, 3, 4), weight=1, uniform="results")
+        buttons.grid_columnconfigure((0, 1, 2, 3, 4, 5, 6), weight=1, uniform="results")
         self.btn_open_pdf = _primary(buttons, text="PDF 열기", height=36, state="disabled", command=self._open_pdf)
         self.btn_open_score = _secondary(buttons, text="악보 열기", height=36, state="disabled", command=self._open_score)
         self.btn_fret_editor = _secondary(buttons, text="운지 수정", height=36, command=self._open_fret_editor)
         self.btn_lyrics_editor = _secondary(buttons, text="가사 수정", height=36, command=self._open_lyrics_editor)
+        self.btn_tempo_editor = _secondary(buttons, text="템포 수정", height=36, command=self._open_tempo_editor)
+        self.btn_drum_fix = _secondary(buttons, text="드럼 보정", height=36, command=self._open_drum_fix)
         self.btn_open_folder = _secondary(buttons, text="결과 폴더", height=36, state="disabled", command=self._open_folder)
         for col, btn in enumerate((self.btn_open_pdf, self.btn_open_score, self.btn_fret_editor,
-                                   self.btn_lyrics_editor, self.btn_open_folder)):
+                                   self.btn_lyrics_editor, self.btn_tempo_editor, self.btn_drum_fix,
+                                   self.btn_open_folder)):
             btn.grid(row=0, column=col, sticky="ew", padx=4)
         self._style_pdf_button()
 
@@ -719,6 +724,29 @@ class BandTranscriberApp(ctk.CTk):
             return
         self._log(f"\n[*] 가사 편집기 실행: {os.path.basename(score_path)}")
         LyricsEditorDialog(self, xml_path=score_path, pdf_callback=self._on_pdf_reexported, style=self._selected_style())
+
+    def _open_tempo_editor(self):
+        score_path = self._select_score_for_editing("템포를 수정할 악보(MusicXML) 파일을 선택하세요")
+        if not score_path:
+            return
+        self._log(f"\n[*] 템포·박자 편집기 실행: {os.path.basename(score_path)}")
+        TempoEditorDialog(self, score_path, done_callback=self._on_score_rebuilt, style=self._selected_style())
+
+    def _open_drum_fix(self):
+        score_path = self._select_score_for_editing("드럼을 고칠 악보(MusicXML) 파일을 선택하세요")
+        if not score_path:
+            return
+        self._log(f"\n[*] 드럼 보정 실행: {os.path.basename(score_path)}")
+        DrumFixDialog(self, score_path, done_callback=self._on_score_rebuilt, style=self._selected_style())
+
+    def _on_score_rebuilt(self, result: dict):
+        self._log(f"[+] 고친 내용으로 악보를 다시 만들었습니다: {os.path.basename(result['score_xml'])}")
+        if result["backup"]:
+            self._log(f"    직접 고친 이전 악보: {result['backup']}")
+        if self.last_score_path and os.path.normcase(os.path.abspath(self.last_score_path)) == os.path.normcase(
+                result["score_xml"]):
+            self.last_pdf_path = result["pdf_path"]
+            self._style_pdf_button()
 
     def _on_pdf_reexported(self, new_pdf_path):
         self.last_pdf_path = new_pdf_path

@@ -1,9 +1,14 @@
 """
-Tests for drum transcription on a synthetic rock beat with a known hit list: kick, snare,
-closed / open (choked) hi-hat and crash, at several tempos, with uneven stroke strength
-and tonal bleed from other instruments.
+Tests for drum transcription. The drum network is tested on two short performances from
+E-GMD (tests/data/drums_*.ogg: drummers on an electronic kit; Callender, Hawthorne and Engel,
+"Improving Perceptual Quality of Drum Transcription with the Expanded Groove MIDI Dataset",
+CC BY 4.0). The rules it falls back on are tested on a synthetic rock beat with a known hit
+list: kick, snare, closed / open (choked) hi-hat and crash, at several tempos, with uneven
+stroke strength and tonal bleed from other instruments. (Its sine kicks and shaped noise are
+nothing like the drums the network learned from.)
 """
 
+import json
 import os
 import sys
 import unittest
@@ -78,11 +83,11 @@ def make_beat(bpm=110, bars=4, sr=44100, seed=0, vary=0.0, bleed=0.0, crash_bars
     return y / np.max(np.abs(y)) * 0.9, sr, truth
 
 
-def transcribe(name, y, sr):
+def transcribe(name, y, sr, use_network=False):
     os.makedirs(OUT_DIR, exist_ok=True)
     wav = os.path.join(OUT_DIR, name + ".wav")
     sf.write(wav, y, sr)
-    pm = pretty_midi.PrettyMIDI(transcribe_drums(wav, os.path.join(OUT_DIR, name + ".mid")))
+    pm = pretty_midi.PrettyMIDI(transcribe_drums(wav, os.path.join(OUT_DIR, name + ".mid"), use_network))
     return [(n.start, n.pitch) for inst in pm.instruments for n in inst.notes]
 
 
@@ -93,6 +98,56 @@ def match(truth, pred, pitch, tol=0.04):
     errors = [min(pr, key=lambda u: abs(u - t)) - t for t in tr if any(abs(u - t) < tol for u in pr)]
     false = sum(not any(abs(u - t) < tol for t in tr) for u in pr)
     return len(errors), len(tr), false, errors
+
+
+class TestDrumNetwork(unittest.TestCase):
+    DRUMS = {"BD": (36,), "SD": (38,), "HH": (42, 46), "TT": (43, 47, 50), "CR": (49,), "RD": (51,)}
+
+    def performance(self, name):
+        data = os.path.join(os.path.dirname(__file__), "data", name)
+        y, sr = sf.read(data + ".ogg")
+        with open(data + ".json") as f:
+            return y, sr, json.load(f)
+
+    def check(self, name, wanted):
+        """`wanted`: the least share of each drum's strokes found, and of its notes that are right."""
+        y, sr, truth = self.performance(name)
+        found = transcribe(name, y, sr, use_network=True)
+        for drum, (recall, precision) in wanted.items():
+            strokes = [t for t, d in truth if d == drum]
+            notes = [t for t, pitch in found if pitch in self.DRUMS[drum]]
+            hit = sum(any(abs(t - u) < 0.05 for u in notes) for t in strokes)
+            right = sum(any(abs(t - u) < 0.05 for t in strokes) for u in notes)
+            self.assertGreaterEqual(hit, recall * len(strokes), f"{name}: {drum} found {hit}/{len(strokes)}")
+            self.assertGreaterEqual(right, precision * len(notes), f"{name}: {drum} {right}/{len(notes)} right")
+
+    def test_groove_with_a_tom_fill(self):
+        self.check("drums_prog", {"BD": (0.85, 0.85), "SD": (0.85, 0.85), "HH": (0.85, 0.85), "TT": (0.6, 0.6)})
+
+    def test_ride_and_soft_snare(self):
+        """The rules find 7 of these 17 snare strokes and none of the 13 on the ride."""
+        self.check("drums_ride", {"SD": (0.6, 0.8), "RD": (0.6, 0.6)})
+
+    def test_harder_strokes_get_higher_velocities(self):
+        y, sr, _ = self.performance("drums_prog")
+        half = len(y) // 2
+        y = np.concatenate([y[:half], 0.2 * y[half:]])
+        wav, midi = os.path.join(OUT_DIR, "soft.wav"), os.path.join(OUT_DIR, "soft.mid")
+        os.makedirs(OUT_DIR, exist_ok=True)
+        sf.write(wav, y, sr)
+        notes = [n for n in pretty_midi.PrettyMIDI(transcribe_drums(wav, midi)).instruments[0].notes if n.pitch == KICK]
+        loud, soft = ([n.velocity for n in notes if (n.start < half / sr) == first] for first in (True, False))
+        self.assertGreater(np.mean(loud), np.mean(soft) + 15)
+
+    def test_silence_gives_no_hits(self):
+        self.assertEqual(transcribe("net_silence", np.zeros(44100), 44100, use_network=True), [])
+
+    def test_without_the_network_the_rules_take_over(self):
+        from unittest import mock
+        y, sr, truth = make_beat()
+        with mock.patch("src.drum_net.find_hits", side_effect=OSError("no weights")):
+            found = transcribe("no_network", y, sr, use_network=True)
+        self.assertEqual(sum(p == KICK for _, p in found), sum(p == KICK for _, p in truth))
 
 
 class TestDrumTranscription(unittest.TestCase):
