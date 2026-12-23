@@ -1,6 +1,7 @@
 """
 Retiming Module
-Corrects a finished score's tempo, bar lines or meter without transcribing the song again.
+Corrects a finished score's tempo, bar lines or meter (and, with src/drum_fix.py, its drums)
+without transcribing the song again.
 Whether a song goes at 64 or 128 BPM is often a matter of taste, and where bar 1 starts is
 the tracker's least certain guess, so the user has the last word.
 
@@ -69,6 +70,13 @@ def load_state(score_xml: str) -> dict:
             return json.load(f)
     except (OSError, ValueError):
         return _recover_state(score_xml)
+
+
+def with_latest(score_xml: str, state: dict, keys: tuple) -> dict:
+    """The state saved with the score now, with `keys` as they are in `state`."""
+    if not os.path.exists(state_path(score_xml)):
+        return state
+    return {**load_state(score_xml), **{key: state[key] for key in keys if key in state}}
 
 
 def _recover_state(score_xml: str) -> dict:
@@ -165,10 +173,12 @@ def was_edited(score_xml: str, state: dict) -> bool:
 
 def rebuild(score_xml: str, state: dict, style: str = "tab") -> dict:
     """
-    Engraves the song's notes again on state["timing"] and saves the state.
+    Engraves the song's notes again on state["timing"], with the corrections in
+    state["drum_fixes"], and saves the state.
     A score changed by hand is kept in scores/backup/ first.
     Returns {"score_xml", "pdf_path" (None when LilyPond is missing), "backup" (or None)}.
     """
+    from src import drum_fix
     from src.pdf_exporter import export_score_to_pdf
     from src.tab_builder import build_musicxml_score
 
@@ -177,6 +187,14 @@ def rebuild(score_xml: str, state: dict, style: str = "tab") -> dict:
     missing = [os.path.basename(p) for p in midi.values() if not os.path.exists(p)]
     if missing:
         raise RetimeError(f"MIDI 파일이 없어 악보를 다시 만들 수 없습니다: {', '.join(missing)}")
+
+    parts, fixes = state["parts"], state.get("drum_fixes") or {}
+    if fixes.get("all") == drum_fix.DROP:
+        parts = [part for part in parts if part != "drums"]
+        if not parts:
+            raise RetimeError("드럼만 있는 악보에서는 드럼을 뺄 수 없습니다.")
+    elif "drums" in parts and "drums" in midi:
+        midi["drums"] = drum_fix.corrected_midi(midi["drums"], fixes)
 
     backup = None
     if was_edited(score_xml, state):
@@ -190,7 +208,7 @@ def rebuild(score_xml: str, state: dict, style: str = "tab") -> dict:
         drum_midi_path=midi.get("drums", ""), bass_midi_path=midi.get("bass", ""),
         lead_midi_path=midi.get("lead", ""), rhythm_midi_path=midi.get("rhythm", ""),
         vocal_midi_path=midi.get("vocals", ""), output_xml_path=score_xml, song_title=state["title"],
-        selected_parts=state["parts"], bpm=timing["bpm"], downbeat=timing["downbeat"],
+        selected_parts=parts, bpm=timing["bpm"], downbeat=timing["downbeat"],
         beats=np.asarray(timing["beats"]), beats_per_bar=timing["beats_per_bar"], lyrics=state["lyrics"])
     state["score_sha1"] = _digest(score_xml)
     save_state(score_xml, state)
