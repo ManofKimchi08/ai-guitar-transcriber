@@ -140,7 +140,7 @@ def main():
                                   lr=3e-3, betas=(0.9, 0.98))
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 3e-3, total_steps=args.steps, pct_start=0.1,
                                                    final_div_factor=100)
-    losses, best, started = [], 0, time.time()
+    losses, best, started = [], -1, time.time()
     for step in range(1, args.steps + 1):
         sounds, wanted = train.batch(rng)
         with torch.autocast("cpu", dtype=torch.bfloat16):  # (three times as fast where the CPU has AMX)
