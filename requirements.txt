@@ -3,7 +3,7 @@ torch>=2.2.0
 torchaudio>=2.2.0
 torchcrepe>=0.0.23
 demucs>=4.0.1
-# basic-pitch (hears the guitars when guitar_net.py cannot) is installed separately with
+# basic-pitch (hears the guitars when string_net.py cannot) is installed separately with
 #   pip install --no-deps basic-pitch==0.4.0
 # so it runs on onnxruntime instead of pulling in the full TensorFlow (its pins are not
 # taken over: resampy<0.4.3 needs pkg_resources, gone from new setuptools, and would

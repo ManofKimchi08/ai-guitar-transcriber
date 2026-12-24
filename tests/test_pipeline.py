@@ -142,6 +142,19 @@ class TestBandTranscriber(unittest.TestCase):
         root = tree.getroot()
         self.assertEqual(root.tag, "score-partwise")
 
+    def test_bass_notes_off_the_tab(self):
+        """Notes under a four-string bass's E are written an octave up; high ones are fretted past the 15th."""
+        midi = pretty_midi.PrettyMIDI()
+        midi.instruments.append(pretty_midi.Instrument(program=33))
+        midi.instruments[0].notes = [pretty_midi.Note(velocity=90, pitch=p, start=k * 0.5, end=k * 0.5 + 0.4)
+                                     for k, p in enumerate((26, 28, 40, 58, 62, 60))]
+        bass_mid, xml_out = (os.path.join(self.test_dir, name) for name in ("low_bass.mid", "low_bass.musicxml"))
+        midi.write(bass_mid)
+        build_musicxml_score("", bass_mid, "", "", xml_out, selected_parts=["bass"])
+        written = [BASS_TUNING[int(t.findtext("string"))] + int(t.findtext("fret"))
+                   for t in ET.parse(xml_out).getroot().iter("technical")]
+        self.assertEqual(written, [38, 28, 40, 58, 62, 60])
+
     def test_chord_voicings_stay_playable(self):
         """Every recognizer voicing (open and barre) must come back from MIDI as a playable shape."""
         voicings = [(name, v) for name in STANDARD_VOICINGS for v in candidate_voicings(name)]
@@ -491,7 +504,7 @@ class TestPipelineRun(unittest.TestCase):
         parts = {"lead": os.path.join(self.stems, "lead.wav"), "rhythm": os.path.join(self.stems, "rhythm.wav"),
                  "method": "stereo"}
         result, used = self.run_pipeline(
-            hear_guitar={"return_value": notes}, split_guitar_track={"return_value": parts},
+            hear_notes={"return_value": notes}, split_guitar_track={"return_value": parts},
             share_notes={"return_value": ([notes[0], notes[2]], [notes[1]])})
         self.assertEqual(used["split_guitar_track"].call_args.kwargs["notes"], notes)
         used["transcribe_guitar"].assert_not_called()
@@ -503,10 +516,21 @@ class TestPipelineRun(unittest.TestCase):
         """Each part is then heard by basic-pitch in its own track, as before."""
         parts = {"lead": os.path.join(self.stems, "lead.wav"), "rhythm": os.path.join(self.stems, "rhythm.wav"),
                  "method": "stereo"}
-        result, used = self.run_pipeline(hear_guitar={"side_effect": FileNotFoundError("guitar_net.npz")},
+        result, used = self.run_pipeline(hear_notes={"side_effect": FileNotFoundError("guitar_net.npz")},
                                          split_guitar_track={"return_value": parts})
         self.assertEqual([c.args[2] for c in used["transcribe_guitar"].call_args_list], ["guitar_lead", "guitar_rhythm"])
         self.assertLessEqual({"lead", "rhythm"}, set(result["midi_paths"]))
+
+    def test_the_bass_network_and_without_it(self):
+        """The bass's notes are the network's; without it TorchCREPE follows the bass, as before."""
+        result, used = self.run_pipeline(hear_notes={"return_value": [(0.1, 0.3, 33, 90), (0.5, 0.7, 26, 80)]},
+                                         share_notes={"return_value": ([], [])})
+        midi = pretty_midi.PrettyMIDI(result["midi_paths"]["bass"])
+        self.assertEqual([(i.program, [n.pitch for n in i.notes]) for i in midi.instruments], [(33, [33, 26])])
+        used["transcribe_pitch"].assert_not_called()
+        result, used = self.run_pipeline(hear_notes={"side_effect": FileNotFoundError("bass_net.npz")})
+        self.assertEqual([c.kwargs["instrument_name"] for c in used["transcribe_pitch"].call_args_list], ["bass"])
+        self.assertIn("bass", result["midi_paths"])
 
 
 if __name__ == "__main__":

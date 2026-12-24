@@ -296,9 +296,10 @@ def assign_chord_strings(chord_notes: list, tuning: dict, max_fret: int = 16) ->
     return []
 
 
-def optimize_tablature(notes: list, tuning: dict, max_fret: int = 22) -> list:
+def optimize_tablature(notes: list, tuning: dict, max_fret: int = 22, last_fret: int = 0) -> list:
     """
-    Finds the optimal sequence of (string, fret) for a list of notes.
+    Finds the optimal sequence of (string, fret) for a list of notes. Those of a line that do not
+    fit under `max_fret` may go up to `last_fret`.
     For chords (simultaneous notes): assigns distinct strings with 0 collisions.
     For monophonic lines: uses Dynamic Programming to minimize hand shifts.
     """
@@ -341,7 +342,7 @@ def optimize_tablature(notes: list, tuning: dict, max_fret: int = 22) -> list:
     step_candidates = []
     valid_notes = []
     for note in sorted_notes:
-        cands = get_fret_candidates(note.pitch, tuning, max_fret)
+        cands = get_fret_candidates(note.pitch, tuning, max_fret) or get_fret_candidates(note.pitch, tuning, last_fret)
         if cands:
             step_candidates.append(cands)
             valid_notes.append(note)
@@ -912,7 +913,10 @@ def build_musicxml_score(
     drum_notes = sorted(drum_pm.instruments[0].notes, key=lambda x: x.start) if drum_pm and drum_pm.instruments else []
     vocal_notes = sorted(vocal_pm.instruments[0].notes, key=lambda x: x.start) if vocal_pm and vocal_pm.instruments else []
 
-    bass_tab = optimize_tablature(bass_notes, BASS_TUNING, max_fret=15) if 'bass' in selected_parts else []
+    for note in bass_notes:
+        if note.pitch < min(BASS_TUNING.values()):
+            note.pitch += 12  # A five-string or lower tuned bass: an octave up rather than left out
+    bass_tab = optimize_tablature(bass_notes, BASS_TUNING, max_fret=15, last_fret=22) if 'bass' in selected_parts else []
     lead_tab = optimize_tablature(lead_notes, GUITAR_TUNING, max_fret=22) if 'lead' in selected_parts else []
     rhythm_tab = optimize_tablature(rhythm_notes, GUITAR_TUNING, max_fret=16) if 'rhythm' in selected_parts else []
 

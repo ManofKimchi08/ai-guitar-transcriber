@@ -15,7 +15,7 @@ from src.guitar_splitter import split_guitar_track, share_notes
 from src.stem_gate import gate_stem, load_mix
 from src.drum_transcriber import transcribe_drums
 from src.pitch_transcriber import transcribe_pitch, transcribe_guitar
-from src.guitar_net import hear_guitar, write_midi
+from src.string_net import BASS, GUITAR, hear_notes, write_midi
 from src.tab_builder import build_musicxml_score
 from src.beat_map import analyze_beat_map
 from src.retime import new_state, save_state
@@ -247,13 +247,17 @@ def run_pipeline(
     # Step 2: Split Guitar into Lead and Rhythm
     # -------------------------------------------------------------
     stage("split")
+
+    def hear(instrument):
+        return hear_notes(instrument, {k: os.path.join(stems_dir, f"{k}.wav") for k in DEMUCS_STEMS},
+                          gated=gated.get(instrument.track))
+
     # The notes of all the guitars at once, shared out between the two parts below
     guitar_notes = None
     if os.path.exists(guitar_wav) and {"lead", "rhythm"} & set(selected_parts):
         progress("2/4 단계: 기타 음 인식 중 (기타 신경망)...", 0.42)
         try:
-            guitar_notes = hear_guitar({k: os.path.join(stems_dir, f"{k}.wav") for k in DEMUCS_STEMS},
-                                       gated=gated.get("guitar"))
+            guitar_notes = hear(GUITAR)
         except Exception as e:
             log(f"! 기타 신경망을 쓸 수 없어 basic-pitch로 채보합니다: {e}")
     progress("2/4 단계: 리드 기타 / 리듬 기타 분할 중 (스테레오 위치 분석)...", 0.45)
@@ -286,8 +290,8 @@ def run_pipeline(
     # Step 3: Transcription to MIDI
     # -------------------------------------------------------------
     stage("transcribe")
-    progress("3/4 단계: 각 악기별 고정밀 MIDI 변환 중 (TorchCREPE)...", 0.65)
-    log("\n--- [Step 3] 고정밀 MIDI 전사 (TorchCREPE GPU) ---")
+    progress("3/4 단계: 악기별 음을 MIDI로 옮기는 중...", 0.65)
+    log("\n--- [Step 3] 악기별 MIDI 전사 ---")
 
     crepe_batch = vram_profile["crepe_batch_size"]
     shared = {}
@@ -299,11 +303,17 @@ def run_pipeline(
             return write_midi(shared[part], mid, part)
         return transcribe_guitar(wav, mid, part, crepe_batch_size=crepe_batch)
 
+    def write_bass(wav, mid):
+        try:
+            return write_midi(hear(BASS), mid, "bass")
+        except Exception as e:
+            log(f"! 베이스 신경망을 쓸 수 없어 TorchCREPE로 채보합니다: {e}")
+            return transcribe_pitch(wav, mid, instrument_name="bass", crepe_batch_size=crepe_batch)
+
     jobs = [
         ("drums", drums_wav, "drums.mid", "드럼 트랙 분석 중 (Kick, Snare, Hi-Hat 적응형 온셋)...",
          lambda wav, mid: transcribe_drums(wav, mid)),
-        ("bass", bass_wav, "bass.mid", "베이스 기타 심층 F0 추적 중 (TorchCREPE GPU 360-bin)...",
-         lambda wav, mid: transcribe_pitch(wav, mid, instrument_name="bass", crepe_batch_size=crepe_batch)),
+        ("bass", bass_wav, "bass.mid", "베이스 음 인식 중 (베이스 신경망)...", write_bass),
         ("lead", lead_wav, "lead_guitar.mid", "리드 기타 악보 음 정리 중...",
          lambda wav, mid: write_guitar(wav, mid, "guitar_lead")),
         ("rhythm", rhythm_wav, "rhythm_guitar.mid", "리듬 기타 악보 음 정리 중...",

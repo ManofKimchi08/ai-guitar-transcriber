@@ -47,7 +47,7 @@ SWAP_MARGIN = 1.0                # centre this many more pitch classes per frame
 # CQT peak counts: AUC 0.71-0.75)
 TEXTURE_WINDOW_SEC = 1.0
 CHORDAL_POLYPHONY = 2.0
-# The guitar network (guitar_net.py) adds fewer notes to a melody and leaves some out of a chord. On
+# The guitar network (string_net.py) adds fewer notes to a melody and leaves some out of a chord. On
 # recordings of a player it was not trained on, in band mixes: 86% of the accompaniments' windows
 # were chords at 1.6 (92% by the true notes) and 3% of the solos'
 NETWORK_POLYPHONY = 1.6
@@ -139,7 +139,7 @@ def _normalize(sig: np.ndarray) -> np.ndarray:
 
 def chordal_windows(audio_path: str, duration: float, notes: list = None):
     """Per TEXTURE_WINDOW_SEC window: True where the guitar plays chords, or None without
-    basic-pitch. `notes`: what guitar_net.py heard, [(start, end, ...)]; if not given,
+    basic-pitch. `notes`: what string_net.py heard, [(start, end, ...)]; if not given,
     basic-pitch listens. The measure is the notes' mean polyphony while something sounds
     (sampled every 50 ms, smoothed over 3 windows): short chord stabs with rests between
     them (jazz comping) count as chords. Averaged over the rests as well, a GuitarSet jazz
@@ -246,15 +246,15 @@ def centredness(notes: list, guitar_path: str) -> np.ndarray:
     starts: 1 for one sound that is the same in both channels, 0 for one on a side only, about 0
     or less for two different takes. Measured on the note's fundamental over its first 0.15 s.
     """
-    from src.guitar_net import FINE, HOP, LOW, SEMITONES, SR, transform
+    from src.string_net import FINE, GUITAR, HOP, SR, transform
     audio, sr = sf.read(guitar_path, always_2d=True, dtype="float32")
-    left, right = (transform(librosa.resample(audio[:, c], orig_sr=sr, target_sr=SR))[:FINE * SEMITONES]
+    left, right = (transform(librosa.resample(audio[:, c], orig_sr=sr, target_sr=SR), GUITAR)[:GUITAR.tone_rows]
                    for c in (0, -1))
     out = np.ones(len(notes))
     for k, (start, end, pitch, *_) in enumerate(notes):
         a = int(round((start + 0.02) * SR / HOP))
         b = max(a + 2, int(round(min(end, start + 0.15) * SR / HOP)))
-        row = (int(pitch) - LOW) * FINE
+        row = (int(pitch) - GUITAR.low) * FINE
         x, y = left[row - 1:row + 2, a:b], right[row - 1:row + 2, a:b]
         both = np.sum(np.abs(x) ** 2 + np.abs(y) ** 2)
         if both > 0:
