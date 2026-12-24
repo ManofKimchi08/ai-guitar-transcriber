@@ -6,9 +6,10 @@ trained again, with more music.
     python training/train_string_net.py <guitar|bass> DATA_DIR OUT.npz [--steps 6000] [--start WEIGHTS.npz]
 
 DATA_DIR/<guitar|bass>_mixes/<train|validation>/*.npz are the examples of make_guitar_mixes.py and
-make_bass_mixes.py. 100 steps take 105 seconds on 4 CPU cores. Every 500 steps the notes found in the
-validation examples are scored (F: right pitch, start within 50 ms), and the best weights so far are
-written to OUT.npz.
+make_bass_mixes.py; half of what the guitar network learns from is mixed here, of guitar_parts.py's
+guitars, bands and singers. 100 steps take 105 seconds on 4 CPU cores, for the guitar 150. Every 500
+steps the notes found in the validation examples are scored (F: right pitch, start within 50 ms), and
+the best weights so far are written to OUT.npz.
 """
 
 import argparse
@@ -25,7 +26,7 @@ from mir_eval.util import midi_to_hz
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from src.beat_net import load_weights
-from src.string_net import BASS, FINE, GUITAR, HOP, LOUD, SR, StringNetLayers, find_notes
+from src.string_net import BASS, FINE, GUITAR, HOP, LOUD, SILENCE, SR, StringNetLayers, find_notes
 
 CROP = 300                # 6 s per example
 BATCH = 12
@@ -47,37 +48,51 @@ def targets(notes, frames, instrument):
 
 
 class Examples:
-    def __init__(self, paths, instrument):
-        self.instrument = instrument
+    def __init__(self, paths, instrument, parts=None):
+        self.instrument, self.parts = instrument, parts
         self.sounds, self.targets, self.notes, self.loud, self.kinds = [], [], [], [], []
         for path in paths:
             with np.load(path) as z:
-                kinds = [("track", "band", "mix")] + ([("clean",) * 3] if "clean" in z.files else [])
                 # The instrument as it was before the mix, where it was kept, is an example of its own
-                self.sounds.append([np.stack([z[k] for k in pair]) for pair in kinds])
+                self.sounds.append([z[k] for k in ("heard", "clean") if k in z.files])
                 self.notes.append(z["notes"])
-                self.targets.append(targets(z["notes"], z["mix"].shape[1], instrument))
-                self.loud.append(float(np.percentile(z["mix"][:instrument.tone_rows], LOUD)))
                 self.kinds.append(str(z["kind"]))
+            mix = self.sounds[-1][0][2]
+            self.targets.append(targets(self.notes[-1], mix.shape[1], instrument))
+            self.loud.append(float(np.percentile(mix[:instrument.tone_rows], LOUD)) / 2 - 100)
+
+    def example(self, rng, rows):
+        """(dB (sounds, rows, frames), how loud the song is, targets) of a random place of a random mix;
+        `rows`: which rows of the spectrograms to take, -1 for silence."""
+        i = rng.integers(len(self.sounds))
+        clean = len(self.sounds[i]) == 2 and rng.random() < 0.3
+        a = rng.integers(0, self.targets[i].shape[2] - CROP)
+        x = self.sounds[i][clean][:, rows, a:a + CROP] * (rows >= 0)[:, None] / 2.0 - 100
+        if clean:
+            x += rng.uniform(-8, 0)
+        if self.instrument.sides:  # a song in mono, or a narrower or wider one
+            x[3:6] += -100 if rng.random() < 0.08 else rng.uniform(-6, 12)
+        return x, self.loud[i], self.targets[i][..., a:a + CROP]
 
     def batch(self, rng):
-        rows, semitones, pitches = self.instrument.tone_rows, self.instrument.semitones, self.instrument.pitches
-        sounds = np.empty((BATCH, 3, rows + semitones, CROP), np.float32)
+        tones, semitones, pitches = self.instrument.tone_rows, self.instrument.semitones, self.instrument.pitches
+        sounds = np.empty((BATCH, self.instrument.sounds, tones + semitones, CROP), np.float32)
         wanted = np.empty((BATCH, 2, pitches, CROP), np.float32)
-        height = np.concatenate([np.arange(rows) / FINE, np.arange(semitones)])
-        for k, i in enumerate(rng.integers(len(self.sounds), size=BATCH)):
-            clean = len(self.sounds[i]) == 2 and rng.random() < 0.3
-            a, move = rng.integers(0, self.targets[i].shape[2] - CROP), int(rng.integers(-MOVE, MOVE + 1))
-            tone, attack = np.arange(rows) + FINE * move, np.arange(semitones) + move
-            low, high = tone.clip(0, rows - 1), attack.clip(0, semitones - 1)
-            there = np.append(tone == low, attack == high)
-            x = self.sounds[i][clean][:, np.append(low, rows + high), a:a + CROP] * there[:, None]
+        height = np.append(np.arange(tones) / FINE, np.arange(semitones))
+        for k in range(BATCH):
+            move = int(rng.integers(-MOVE, MOVE + 1))
+            tone, attack = np.arange(tones) + FINE * move, np.arange(semitones) + move
+            rows = np.append(np.where((tone >= 0) & (tone < tones), tone, -1),
+                             np.where((attack >= 0) & (attack < semitones), tones + attack, -1))
+            if self.parts and k % 2:
+                x, y = self.parts.example(rng, rows, CROP)
+                loud = max(SILENCE, np.percentile(x[2, :tones], LOUD))
+            else:
+                x, loud, y = self.example(rng, rows)
             # Another tone and level
-            db = np.interp(height, np.linspace(0, semitones, 6), rng.uniform(-4, 4, 6))
-            db += rng.uniform(-14, 4) if clean else rng.uniform(-8, 6)
-            sounds[k] = np.clip(((x - self.loud[i]) / 2 + 70 + db[:, None]) / 70, 0, 1.4)
-            kept = slice(MOVE + move, MOVE + move + pitches)
-            wanted[k] = self.targets[i][:, kept, a:a + CROP] / 255
+            db = np.interp(height, np.linspace(0, semitones, 6), rng.uniform(-4, 4, 6)) + rng.uniform(-8, 6)
+            sounds[k] = np.clip((x - loud + 70 + db[:, None]) / 70, 0, 1.4)
+            wanted[k] = y[:, MOVE + move:MOVE + move + pitches] / 255
         return torch.from_numpy(sounds), torch.from_numpy(wanted)
 
 
@@ -97,7 +112,7 @@ def score(net, examples):
     counts, false = {}, []
     net.eval()
     for sounds, notes, loud, kind in zip(examples.sounds, examples.notes, examples.loud, examples.kinds):
-        x = np.clip(((sounds[0].astype(np.float32) - loud) / 2 + 70) / 70, 0, 1.4)
+        x = np.clip((sounds[0].astype(np.float32) / 2 - 100 - loud + 70) / 70, 0, 1.4)
         with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
             likely = net(torch.from_numpy(x)[None])
         struck, sounding = torch.sigmoid(likely[0].float()).numpy()
@@ -127,7 +142,11 @@ def main():
     instrument = {"guitar": GUITAR, "bass": BASS}[args.instrument]
     train, validation = (Examples(sorted(glob.glob(f"{args.data}/{args.instrument}_mixes/{split}/*.npz")), instrument)
                          for split in ("train", "validation"))
-    print(len(train.sounds), "examples,", len(validation.sounds), "for validation", flush=True)
+    if instrument is GUITAR:
+        from guitar_parts import Parts
+        train.parts = Parts(f"{args.data}/guitar_parts", lambda notes, frames: targets(notes, frames, GUITAR))
+    print(len(train.sounds), "examples,", len(validation.sounds), "for validation",
+          "and parts to mix" if train.parts else "", flush=True)
     torch.manual_seed(0)
     rng = np.random.default_rng(0)
     net, average = StringNetLayers(instrument, dropout=0.05), StringNetLayers(instrument)

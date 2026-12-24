@@ -1,6 +1,7 @@
 """
-What training/make_guitar_mixes.py and make_bass_mixes.py have in common: songs of Slakh2100 to play
-along with, singers, tones and rooms, and Demucs, which takes the mixes apart again.
+What training/make_guitar_mixes.py, make_bass_mixes.py and guitar_parts.py have in common: songs of
+Slakh2100 to play along with, singers, tones, rooms and the stereo picture of records, and Demucs,
+which takes the mixes apart again.
 """
 
 import argparse
@@ -78,6 +79,44 @@ def pan(y, place):
     return np.stack([np.cos(angle) * y, np.sin(angle) * y]) * np.sqrt(2)
 
 
+# ---------------------------------------------------------------- left and right as on records
+def delayed(y, samples):
+    """`y` later by `samples`: one number, or one for every sample."""
+    n = np.arange(len(y))
+    return np.interp(n - samples, n, y).astype(np.float32)
+
+
+def spread(y, rng):
+    """(2, samples): a mono sound through a stereo chorus, a moment later on one side, or from two microphones."""
+    way = rng.integers(3)
+    if way == 0:
+        swing = np.sin(2 * np.pi * rng.uniform(0.3, 1.5) * np.arange(len(y)) / SR)
+        wet = rng.uniform(0.4, 1) * delayed(y, (rng.uniform(0.004, 0.012) + rng.uniform(0.0006, 0.002) * swing) * SR)
+        sides = [y + wet, y - wet]
+    elif way == 1:
+        sides = [y, tone(delayed(y, rng.uniform(0.006, 0.028) * SR), rng, 4) * rng.uniform(0.6, 1)]
+    else:
+        sides = [tone(y, rng, 9), tone(delayed(y, rng.uniform(0.0002, 0.002) * SR), rng, 9)]
+    return np.stack(sides[::-1] if rng.random() < 0.5 else sides)
+
+
+def twice(y, rng):
+    """(2, samples): `y` on one side and played once more on the other, a little off in time and pitch."""
+    seconds, place = np.arange(len(y) // SR + 2), rng.uniform(0.6, 1)
+    n = np.arange(len(y))
+    off = rng.uniform(-0.02, 0.02) * SR + np.interp(n, seconds * SR, rng.normal(0, 0.006 * SR, len(seconds)))
+    again = tone(np.interp(n * 2 ** (rng.uniform(-6, 6) / 1200) + off, n, y).astype(np.float32), rng)
+    return pan(y, place) + pan(again * level(y) / level(again), -place)
+
+
+def widen(y, rng):
+    """(2, samples): a guitar, or singers in the background, as records have them."""
+    way = rng.random()
+    if way < 0.8:
+        return twice(y, rng) if way < 0.45 else spread(y, rng)
+    return pan(y, rng.choice([-1, 1]) * rng.uniform(0.35, 1))
+
+
 # ---------------------------------------------------------------- recordings
 def load(path, start=0.0, size=None):
     """Mono audio at SR."""
@@ -126,30 +165,51 @@ class Songs:
             if "Drums" in kinds and len(kinds) >= 4 and (instrument is None or instrument in kinds):
                 return song, window
 
-    def band(self, rng, song, window, skip):
-        """A song without the instruments of the classes `skip`, (2, samples), at level 1."""
-        y = np.zeros((2, N), np.float32)
+    def parts(self, rng, song, window, skip, record=False):
+        """{"piano", "other", "rhythm" (drums and bass): (2, samples)} of a song without the instruments of
+        the classes `skip`. `record`: keyboards and cymbals are wide."""
+        parts = {}
         for name, about in self.stems(song).items():
             kind = about["inst_class"]
-            if kind not in skip:
-                place = 0 if kind in ("Drums", "Bass") else rng.uniform(-0.7, 0.7)
-                y += pan(self.stem(song, name, window) * 10 ** (rng.normal(0, 2.5) / 20), place)
+            if kind in skip:
+                continue
+            place = 0 if kind in ("Drums", "Bass") else rng.uniform(-0.7, 0.7)
+            y = self.stem(song, name, window) * 10 ** (rng.normal(0, 2.5) / 20)
+            if record and kind == "Drums":
+                skins = lowpass(y, rng.uniform(1500, 4000), 2)
+                y = pan(skins, 0) + spread(y - skins, rng)
+            else:
+                y = spread(y, rng) if record and kind != "Bass" and rng.random() < 0.55 else pan(y, place)
+            part = "rhythm" if kind in ("Drums", "Bass") else "piano" if kind == "Piano" else "other"
+            parts[part] = parts.get(part, 0) + y
+        return parts
+
+    def band(self, rng, song, window, skip, record=False):
+        """The same all together, at level 1."""
+        y = sum(self.parts(rng, song, window, skip, record).values())
         return y / level(y.mean(axis=0))
 
-    def singing(self, rng):
-        """Somebody singing something else, (2, samples), 5 dB under the band to 4 dB over it."""
+    def voice(self, rng):
+        """Somebody singing something else, mono."""
         y, at = np.zeros(N, np.float32), int(rng.uniform(0, 4) * SR)
         while at < N - SR:
             voice = load(self.voices[rng.integers(len(self.voices))])
             size = min(len(voice), N - at)
             y[at:at + size] += voice[:size] / level(voice)
             at += len(voice) + int(rng.exponential(1.5) * SR)
-        return room(tone(y, rng, 3), rng) * 10 ** (rng.uniform(-5, 4) / 20)
+        return tone(y, rng, 3)
+
+    def singing(self, rng, record=False):
+        """(2, samples): a singer, 5 dB under the band to 4 dB over it, on records with others behind."""
+        y = room(self.voice(rng), rng) * 10 ** (rng.uniform(-3 if record else -5, 5 if record else 4) / 20)
+        if record and rng.random() < 0.45:
+            y = y + room(widen(self.voice(rng), rng), rng) * 10 ** (rng.uniform(-14, -4) / 20)
+        return y
 
 
 # ---------------------------------------------------------------- what the app hears of them
 def separate(mixes):
-    """{track: (samples of all the mixes, one after another)} from Demucs."""
+    """{track: (2, samples of all the mixes, one after another)} from Demucs."""
     import torch
     from demucs.apply import apply_model
     global _demucs
@@ -164,14 +224,20 @@ def separate(mixes):
         x.append((y - scales[-1][0]) / scales[-1][1])
     with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):  # (twice as fast where the CPU has AMX)
         out = apply_model(_demucs, torch.tensor(np.concatenate(x, axis=1))[None], shifts=0, split=True, overlap=0.1)
-    out = out[0].float().numpy().mean(axis=1)
+    out = out[0].float().numpy()
     for k, (_, scale) in enumerate(scales):
-        out[:, k * N:(k + 1) * N] *= scale
+        out[..., k * N:(k + 1) * N] *= scale
     return dict(zip(_demucs.sources, out))
 
 
 def pack(db):
     return np.clip(np.round((db + 100) * 2), 0, 255).astype(np.uint8)
+
+
+def heard(instrument, tracks):
+    """What the network is given of {track: (2, samples)}, in half dB from -100 up: (sounds, rows, frames)."""
+    tracks = {name: librosa.resample(y, orig_sr=SR, target_sr=string_net.SR) for name, y in tracks.items()}
+    return pack(np.stack([string_net.spectrogram(y, instrument) for y in string_net.listen(instrument, tracks)]))
 
 
 def make(job):
@@ -187,21 +253,21 @@ def make(job):
         found = mixer.mix(kind, rng)
         if found:
             y, clean, notes = found
-            # The loudest peaks are rounded off, as in a finished recording
-            scale = 0.7 / (np.percentile(np.abs(y), 99.9) + 1e-9) * (1 if kind == "as is" else rng.uniform(0.5, 1.1))
+            # The loudest peaks are rounded off, as in a finished recording, on records more than those
+            loudest = kind.endswith("on record") and rng.random() < 0.6
+            scale = 1 if kind == "as is" else rng.uniform(1.1, 2.6) if loudest else rng.uniform(0.5, 1.1)
+            scale *= 0.7 / (np.percentile(np.abs(y), 99.9) + 1e-9)
             made.append((index, kind, np.tanh(0.9 * y * scale).astype(np.float32), clean * scale, sorted(notes)))
     if not made:
         return 0
     instrument, tracks = mixer.instrument, separate([y for _, _, y, _, _ in made])
     for k, (index, kind, y, clean, notes) in enumerate(made):
-        own, *others = (tracks[t][k * N:(k + 1) * N] for t in (instrument.track, *instrument.others))
-        sounds = {"track": own, "band": own + sum(others), "mix": y.mean(axis=0)}
+        arrays = {"heard": heard(instrument, {name: y[:, k * N:(k + 1) * N] for name, y in tracks.items()})}
         if index % 3 == 0:
-            sounds["clean"] = clean  # the instrument as nobody separated it
-        sounds = {name: librosa.resample(s, orig_sr=SR, target_sr=string_net.SR) for name, s in sounds.items()}
-        arrays = {name: pack(string_net.spectrogram(s, instrument)) for name, s in sounds.items()}
-        np.savez(f"{folder}/{instrument.track}_mixes/{split}/{index:05d}.npz", kind=kind,
-                 notes=np.array(notes, np.float32).reshape(-1, 3), **arrays)
+            clean = np.broadcast_to(clean, (2, N)).astype(np.float32)
+            arrays["clean"] = heard(instrument, {instrument.track: clean})  # as nobody separated it
+        np.savez_compressed(f"{folder}/{instrument.track}_mixes/{split}/{index:05d}.npz", kind=kind,
+                            notes=np.array(notes, np.float32).reshape(-1, 3), **arrays)
     return len(made)
 
 

@@ -4,17 +4,20 @@ Two small convolutional networks hear the notes of a band's guitars and of its b
 Demucs separates from the mix. Demucs does not hand over clean instruments: others leak into their
 tracks, and some of their notes end up in "other" and "piano". basic-pitch and TorchCREPE, which the
 app went by before, were trained on clean recordings. These networks were trained on half-minute
-mixes whose notes are known, after Demucs had taken them apart (890 for the guitars, 500 for the
-bass; training/make_guitar_mixes.py, make_bass_mixes.py, train_string_net.py), and they hear the
-other tracks as well.
+mixes whose notes are known, after Demucs had taken them apart (500 for the bass, 1700 for the
+guitars and as much music again that is mixed while training: training/make_bass_mixes.py,
+make_guitar_mixes.py, guitar_parts.py, train_string_net.py), and they hear the other tracks as well.
 
 F of the notes (right pitch, start within 50 ms) on music they were not trained on, before -> now:
   guitars
-  - EGSet12, 12 electric guitar solos, in a band 4 dB louder: 0.52 -> 0.70; without a band, but
-    still taken through Demucs: 0.73 -> 0.83
+  - half a minute each of 69 pop songs of the RWC Music Database, as they were recorded: 0.26 -> 0.41
+    (start within 100 ms: 0.34 -> 0.44), better in 56 songs and worse in 6
+  - EGSet12, 12 electric guitar solos, in a band 4 dB louder: 0.52 -> 0.71; without a band, but
+    still taken through Demucs: 0.73 -> 0.81
   - GuitarSet's sixth player, acoustic guitar, in a band 4 dB louder: 0.53 -> 0.76
   - 24 songs of Slakh2100's test set as they are: 0.39 -> 0.61
   bass
+  - half a minute each of 34 pop songs of the RWC Music Database: 0.44 -> 0.72
   - IDMT-SMT-Bass-Single-Track, 17 lines on electric basses, in a band 4 dB louder: 0.68 -> 0.84;
     without a band: 0.71 -> 0.92
   - FiloBass, 8 jazz standards on the double bass, in a band 4 dB louder: 0.62 -> 0.92
@@ -56,10 +59,17 @@ class Instrument:
     low: int              # the spectrogram covers `semitones` from this pitch up
     semitones: int
     threshold: float      # how likely a string has to be struck for a note to be written
+    sides: bool = False   # whether it also hears what is different left and right
+    apart: tuple = ()     # tracks it hears by themselves as well
 
     @property
     def pitches(self) -> int:
         return self.last - self.first + 1
+
+    @property
+    def sounds(self) -> int:
+        """How many spectrograms the network is given (`listen`)."""
+        return (6 if self.sides else 3) + len(self.apart)
 
     @property
     def tone_rows(self) -> int:
@@ -71,8 +81,11 @@ class Instrument:
         return os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{self.track}_net.npz")
 
 
-# From the open low E to the 24th fret of the high E string
-GUITAR = Instrument("guitar", ("piano", "other"), 40, 88, (0.5, 1, 2, 3, 4, 5, 6, 7), 27, 98, 0.45)
+# From the open low E to the 24th fret of the high E string. On records guitars are quiet, 14 dB under
+# the mix, but wide: left and right differ in their track as much as they agree. And one in six notes
+# that a network without the piano's track wrote was the piano's
+GUITAR = Instrument("guitar", ("piano", "other"), 40, 88, (0.5, 1, 2, 3, 4, 5, 6, 7), 27, 98, 0.3,
+                    sides=True, apart=("piano", "other", "vocals"))
 # From the open B of a five-string bass to the 24th fret of the G string
 BASS = Instrument("bass", ("guitar", "piano", "other"), 23, 67, (0.5, 1, 2, 3, 4, 5, 6, 8), 22, 92, 0.55)
 
@@ -136,14 +149,13 @@ class Listen(nn.Module):
 
 class StringNetLayers(nn.Module):
     """
-    Spectrograms (batch, 3, rows, frames) of the instrument's track, of that one with the other tracks
-    its notes are in, and of the whole mix -> logits (batch, 2, pitches, frames): a string is struck,
-    a string sounds.
+    Spectrograms (batch, sounds, rows, frames) of what `listen` returns -> logits (batch, 2, pitches,
+    frames): a string is struck, a string sounds.
     """
 
     def __init__(self, instrument, channels=48, steps=STEPS, dropout=0.0):
         super().__init__()
-        n = 3 * len(instrument.harmonics)
+        n = instrument.sounds * len(instrument.harmonics)
         self.b0, self.b1 = nn.BatchNorm2d(n), nn.BatchNorm2d(n)
         self.tone = nn.Conv2d(n, channels, (FINE, 5), stride=(FINE, 1), padding=(0, 2))
         self.attack = nn.Conv2d(n, channels, (1, 5), padding=(0, 2))
@@ -177,13 +189,27 @@ def _network(instrument):
     return load_weights(StringNetLayers(instrument), instrument.weights).eval()
 
 
-def activations(instrument: Instrument, track: np.ndarray, band: np.ndarray, mix: np.ndarray) -> np.ndarray:
+def listen(instrument: Instrument, tracks: dict) -> list:
     """
-    (2, pitches, frames): how likely each string is struck and sounds on each frame, from mono audio
-    at SR: the instrument's own track, that one with the other tracks its notes are in, the whole mix.
+    The mono signals the network of an instrument is given of a song, from the tracks Demucs made of
+    it, {name: (2, samples)}: the instrument's own track, that one with the other tracks its notes are
+    in, and the whole mix. For the guitar then the difference of left and right of these three, and
+    the tracks that are most easily taken for it.
+    """
+    own, silence = tracks[instrument.track], np.zeros_like(tracks[instrument.track])
+    band = own + sum(tracks.get(name, silence) for name in instrument.others)
+    three = own, band, sum(tracks.values())
+    sides = [(y[0] - y[1]) / 2 for y in three] if instrument.sides else []
+    return [y.mean(axis=0) for y in three] + sides + [tracks.get(k, silence).mean(axis=0) for k in instrument.apart]
+
+
+def activations(instrument: Instrument, sounds: list) -> np.ndarray:
+    """
+    (2, pitches, frames): how likely each string is struck and sounds on each frame, from what
+    `listen` returns, at SR.
     """
     net = _network(instrument)
-    x = np.stack([spectrogram(y, instrument) for y in (track, band, mix)])
+    x = np.stack([spectrogram(y, instrument) for y in sounds])
     loud = x[2, :instrument.tone_rows]  # how loud the song is
     least = max(SILENCE, np.percentile(loud[:, ::4], LOUD) - QUIETEST)
     frames = x.shape[2]
@@ -262,21 +288,20 @@ def hear_notes(instrument: Instrument, stems: dict, gated: str = None) -> list:
     """
     def load(path):
         audio, sr = sf.read(path, always_2d=True, dtype="float32")
-        return librosa.resample(audio.mean(axis=1), orig_sr=sr, target_sr=SR)
+        return librosa.resample(audio.T[[0, -1]], orig_sr=sr, target_sr=SR)
 
     tracks = {name: load(path) for name, path in stems.items() if os.path.exists(path)}
-    size = len(tracks[instrument.track])
-    tracks = {name: np.pad(y[:size], (0, max(0, size - len(y)))) for name, y in tracks.items()}
-    own = tracks[instrument.track]
-    band = own + sum(tracks[name] for name in instrument.others if name in tracks)
-    struck, sounding = activations(instrument, own, band, sum(tracks.values()))
+    size = tracks[instrument.track].shape[1]
+    tracks = {name: np.pad(y[:, :size], ((0, 0), (0, max(0, size - y.shape[1])))) for name, y in tracks.items()}
+    sounds = listen(instrument, tracks)
+    struck, sounding = activations(instrument, sounds)
     notes = find_notes(struck, sounding, instrument.first, instrument.threshold)
     if instrument is BASS:
         notes = one_at_a_time(notes, struck, BASS.first)
     if gated and os.path.exists(gated):
-        heard = load(gated)
+        heard = load(gated).mean(axis=0)
         notes = [n for n in notes if np.any(np.abs(heard[int((n[0] + 0.02) * SR):int((n[0] + 0.12) * SR)]) > 1e-7)]
-    return [(*n, v) for n, v in zip(notes, velocities(notes, own, instrument))]
+    return [(*n, v) for n, v in zip(notes, velocities(notes, sounds[0], instrument))]
 
 
 MIDI_PARTS = {"guitar_lead": (29, "Lead Guitar"), "guitar_rhythm": (27, "Rhythm Guitar"), "bass": (33, "Electric Bass")}

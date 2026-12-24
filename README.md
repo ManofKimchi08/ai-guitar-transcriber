@@ -105,21 +105,24 @@ An end-to-end AI music transcription suite that isolates band instruments (Drums
 
 | 기타 음 찾기 | v1.6.0 | 새 모델 |
 |---|---|---|
-| 일렉 기타 솔로 12곡, 4dB 큰 밴드 반주와 함께 | 0.52 | **0.70** |
-| 같은 솔로, 반주 없이 | 0.73 | **0.83** |
+| 실제로 녹음된 팝 69곡의 30초씩 | 0.26 | **0.41** |
+| 일렉 기타 솔로 12곡, 4dB 큰 밴드 반주와 함께 | 0.52 | **0.71** |
+| 같은 솔로, 반주 없이 | 0.73 | **0.81** |
 | 통기타 연주 12곡, 4dB 큰 밴드 반주와 함께 | 0.53 | **0.76** |
 | 가상 악기로 만든 밴드 곡 24개 | 0.39 | **0.61** |
 
 | 베이스 음 찾기 | v1.6.0 | 새 모델 |
 |---|---|---|
+| 실제로 녹음된 팝 34곡의 30초씩 | 0.44 | **0.72** |
 | 전기 베이스 연주 17곡, 4dB 큰 밴드 반주와 함께 | 0.68 | **0.84** |
 | 같은 연주, 반주 없이 | 0.71 | **0.92** |
 | 콘트라베이스 연주 8곡, 4dB 큰 밴드 반주와 함께 | 0.62 | **0.92** |
 | 가상 악기로 만든 밴드 곡 24개 | 0.55 | **0.89** |
 
 - **기타·베이스:** 밴드 곡에서 분리한 소리로 직접 학습한 신경망이 음을 찾습니다. 분리할 때 다른 트랙으로 새어 나간 음도 찾습니다.
+- **반주 속의 작은 기타:** 음반의 기타는 소리가 작아도 좌우로 넓게 퍼져 있습니다. 새 모델은 왼쪽과 오른쪽의 차이까지 듣고, 피아노·보컬 트랙도 따로 들어 피아노 음을 기타로 적는 일을 줄입니다.
 - **낮은 베이스 음:** 4현 베이스의 가장 낮은 줄(미)보다 낮은 음은 악보에서 빠졌는데, 이제 한 옥타브 올려 적습니다. MIDI 파일에는 원래 높이로 들어갑니다.
-- **리드·리듬 나누기:** 음 하나하나의 좌우 위치를 보고 나눕니다. 기타 두 대가 있는 밴드 곡 12개에서 리드 F 0.37 → 0.51, 리듬 0.49 → 0.58입니다.
+- **리드·리듬 나누기:** 음 하나하나의 좌우 위치를 보고 나눕니다. 기타 두 대가 있는 밴드 곡 12개에서 리드 F 0.37 → 0.49, 리듬 0.49 → 0.71입니다.
 
 ### 🏷️ Version 1.6.0 (2026-12-23) - 박자와 드럼을 새 모델로, 템포·드럼을 직접 고치는 창
 
@@ -249,7 +252,7 @@ Slakh·GuitarSet·IDMT·MDB-Drums·Ballroom의 정답과 비교하고, PC에서 
   - 한계: 리드가 가운데에서 25% 이상 치우치거나 리듬 기타가 가운데 가까이 있으면 잘 나뉘지 않고, 리듬 기타를 ±60%만 벌린 곡은 리드가 없어도 리드 파트가 생길 수 있습니다.
 
 ### 2. 🧠 기타·베이스 신경망 & TorchCREPE GPU 피치 추적
-- **기타 신경망** (`src/string_net.py`): 동시에 울리는 기타 음을 모두 찾는 작은 신경망(0.8MB)입니다. 여러 대가 겹쳐도 됩니다. Demucs로 분리한 30초짜리 연주 890개로 학습했고, 기타 트랙과 함께 피아노·그 밖의 악기 트랙과 전체 소리도 들어 다른 트랙으로 새어 나간 기타 음까지 찾습니다. 처음 보는 일렉 기타 솔로에서 F는 반주가 있을 때 0.70, 없을 때 0.83입니다.
+- **기타 신경망** (`src/string_net.py`): 동시에 울리는 기타 음을 모두 찾는 작은 신경망(0.9MB)입니다. 여러 대가 겹쳐도 됩니다. Demucs로 분리한 30초짜리 연주 1,700개와 학습하면서 새로 섞은 연주로 학습했습니다. 기타 트랙과 함께 피아노·보컬·그 밖의 악기 트랙, 전체 소리, 좌우의 차이도 들어 작은 기타와 다른 트랙으로 새어 나간 기타 음까지 찾습니다. 처음 보는 일렉 기타 솔로에서 F는 반주가 있을 때 0.71, 없을 때 0.81이고, 실제로 녹음된 팝 69곡에서는 0.41입니다.
 - **베이스 신경망** (`src/string_net.py`): 기타 신경망과 같은 구조(0.8MB)를 분리한 베이스 연주 500개로 따로 학습했습니다. 한 번에 한 음씩 적고, 5현 베이스의 낮은 음까지 찾습니다. 처음 듣는 전기 베이스 연주에서 F는 반주가 있을 때 0.84, 없을 때 0.92입니다.
 - **TorchCREPE 심층 신경망 (보컬)**: 360-bin Viterbi 디코딩으로 옥타브 건너뜀(Octave Jump)과 고스트 노트를 막습니다.
 - **기타·베이스 신경망을 쓸 수 없을 때**: 베이스는 TorchCREPE가, 기타는 basic-pitch가 대신합니다. basic-pitch도 없으면 리드 기타는 TorchCREPE로, 리듬 기타는 CQT 크로마 코드 인식(개방현·바레 보이싱)으로 채보합니다.
@@ -506,6 +509,6 @@ ai_band_transcriber/
 박, 드럼, 기타, 베이스 신경망은 공개 데이터로 학습했습니다. 앱에는 학습한 가중치만 들어 있고 음원은 없습니다. 자세한 출처와 이용 조건은 `training/` 폴더의 코드에 있습니다.
 - **드럼**: [STAR Drums](https://zenodo.org/records/15690078) (Weber et al.), [E-GMD](https://magenta.tensorflow.org/datasets/e-gmd) (Callender et al., CC BY 4.0), [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) (Gillick et al., CC BY 4.0), [StemGMD](https://zenodo.org/records/7882857) (Mezza et al., CC BY 4.0), [GuitarSet](https://zenodo.org/records/3371780) (Xi et al.)
 - **박**: [Ballroom](https://github.com/CPJKU/BallroomAnnotations), GuitarSet, [BabySlakh](https://zenodo.org/records/4603870) (Manilow et al.), [GTZAN](https://github.com/TempoBeatDownbeat/gtzan_tempo_beat)
-- **기타** (모두 CC BY 4.0): [Slakh2100](https://zenodo.org/records/4599666) (Manilow et al.), [Guitar-TECHS](https://zenodo.org/records/14963133) (Pedroza et al.), GuitarSet, [VocalSet](https://zenodo.org/records/1442513) (Wilkins et al.). 시험에만 쓴 것: [EGSet12](https://zenodo.org/records/11406378) (Pedroza et al.)
-- **베이스** (모두 CC BY 4.0): Slakh2100, [FiloBass](https://zenodo.org/records/10069709) (Riley & Dixon), [NSynth](https://magenta.tensorflow.org/datasets/nsynth) (Engel et al.), VocalSet. 시험에만 쓴 것: [IDMT-SMT-Bass-Single-Track](https://zenodo.org/records/7544099) (Abeßer et al., CC BY-NC-ND 4.0)
+- **기타** (모두 CC BY 4.0): [Slakh2100](https://zenodo.org/records/4599666) (Manilow et al.), [Guitar-TECHS](https://zenodo.org/records/14963133) (Pedroza et al.), GuitarSet, [VocalSet](https://zenodo.org/records/1442513) (Wilkins et al.). 시험에만 쓴 것: [EGSet12](https://zenodo.org/records/11406378) (Pedroza et al.), RWC 음악 데이터베이스의 팝 (Goto et al., CC BY-NC 4.0)
+- **베이스** (모두 CC BY 4.0): Slakh2100, [FiloBass](https://zenodo.org/records/10069709) (Riley & Dixon), [NSynth](https://magenta.tensorflow.org/datasets/nsynth) (Engel et al.), VocalSet. 시험에만 쓴 것: [IDMT-SMT-Bass-Single-Track](https://zenodo.org/records/7544099) (Abeßer et al., CC BY-NC-ND 4.0), RWC 음악 데이터베이스의 팝
 - 자동 시험용 연주 두 조각(`tests/data`)은 E-GMD에서 가져왔습니다(CC BY 4.0).

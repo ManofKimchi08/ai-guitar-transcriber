@@ -15,7 +15,7 @@ import soundfile as sf
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from src.guitar_splitter import share_notes, split_guitar_track
-from src.string_net import BASS, GUITAR, HOP, SR, find_notes, hear_notes, one_at_a_time, write_midi
+from src.string_net import BASS, GUITAR, HOP, SR, find_notes, hear_notes, listen, one_at_a_time, write_midi
 
 SONG_SR = 44100
 SCALE = [52, 55, 57, 59, 62, 64, 67, 69, 71, 74, 76, 79]
@@ -103,6 +103,24 @@ class TestStringNet(unittest.TestCase):
         found = hear_notes(GUITAR, {"guitar": paths["guitar"]}, gated=paths["gated"])
         self.assertTrue(found)
         self.assertLess(max(n[0] for n in found), 2.9)
+
+    def test_hears_a_lead_between_two_wide_guitars(self):
+        melody = [(0.5 + 0.4 * k, 0.9 + 0.4 * k, p) for k, p in enumerate(SCALE)]
+        chords = [(0.5 + b, 1.4 + b, p) for b in range(5) for p in ((45, 52, 57) if b % 2 else (43, 50, 55))]
+        lead = 0.2 * play(melody, 6)
+        y = np.stack([lead + 0.2 * play(chords, 6, 100), lead + 0.2 * play(chords, 6, 200)], axis=1)
+        found = hear_notes(GUITAR, self.write(guitar=y, other=0 * y, piano=0 * y, vocals=0 * y, drums=0 * y))
+        self.assertGreaterEqual(right(found, melody), 7)  # (of 12)
+        self.assertGreaterEqual(right(found, chords), 8)  # (of 15)
+
+    def test_listen(self):
+        """Own track, that with the others, everything; for the guitar left minus right, and some tracks alone."""
+        tracks = {name: np.array([[a, 1.0], [b, 1.0]]) for name, a, b in
+                  (("guitar", 3, 1), ("piano", 0, 4), ("other", 2, 2), ("bass", 5, 5), ("drums", 6, 0))}
+        first = [float(y[0]) for y in listen(GUITAR, tracks)]
+        self.assertEqual(first, [2, 6, 14, 1, -1, 2, 2, 2, 0])  # (no vocals)
+        self.assertEqual(len(first), GUITAR.sounds)
+        self.assertEqual([float(y[0]) for y in listen(BASS, tracks)], [5, 11, 14])
 
     def test_find_notes(self):
         struck, sounding = np.zeros((2, GUITAR.pitches, 200))

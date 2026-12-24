@@ -13,7 +13,7 @@ DATA_DIR holds (all of it CC BY 4.0):
     guitarset/{mic,annotation}/     zenodo.org/records/3371780: six guitarists, acoustic guitar
     vocalset/FULL/<male1|...|female9>/**/*.wav      zenodo.org/records/1442513: singers
 and gets guitar_mixes/<train|validation>/*.npz: the spectrograms the network is given, and the
-notes. Two processes of two threads made nine mixes a minute on 4 CPU cores.
+notes. Two processes of two threads make six mixes a minute on 4 CPU cores.
 
 GuitarSet's player 04, pieces 03, 06, 09 and 12 of Guitar-TECHS's P3_music and two singers are for
 validation. Player 05, Slakh's test songs and EGSet12 (zenodo.org/records/11406378) are never used
@@ -32,15 +32,19 @@ import soundfile as sf
 from scipy.signal import resample_poly
 
 from mixing import (N, SECONDS, SR, Songs, excerpt, highpass, level, load, lowpass, main, pan, peak, room,
-                    string_net, tone)
+                    string_net, tone, widen)
 from src.string_net import FINE, GUITAR
 
 # What the examples hold, and how many of each in a thousand: a Slakh song's own guitars ("song"),
 # the same notes on strings sampled from Guitar-TECHS ("replayed"), the song just as it is
 # ("as is"), a guitarist of Guitar-TECHS or GuitarSet over a Slakh song without its guitars, two of
-# them at once ("duo"), a band without a guitar ("none"); "alone": without a band
-KINDS = {"song": 217, "replayed": 217, "as is": 109, "techs": 193, "guitarset": 93, "duo": 43, "none": 34,
-         "song alone": 14, "replayed alone": 29, "techs alone": 32, "guitarset alone": 19}
+# them at once ("duo"), a band without a guitar ("none"); "alone": without a band; "on record": the
+# guitar as quiet and as wide as it is in pop songs, or in the middle like a solo, or a lead in the
+# middle of wide guitars, and louder singers
+KINDS = {"song": 110, "replayed": 110, "as is": 55, "techs": 95, "guitarset": 47, "duo": 21, "none": 17,
+         "song alone": 7, "replayed alone": 14, "techs alone": 16, "guitarset alone": 9,
+         "song on record": 148, "replayed on record": 148, "techs on record": 113, "guitarset on record": 82,
+         "none on record": 10}
 # Seconds between a Slakh guitar's notes in its MIDI file and in the sound: the same all through a plugin
 LAG = {"AGML2.component": 0.0138, "elektrik_guitar.nkm": 0.0046, "funk_guitar.nkm": 0.029,
        "harmonic_guitar.nkm": 0.0011, "jazz_guitar.nkm": 0.0306, "jazz_guitar2.nkm": 0.0259,
@@ -77,6 +81,13 @@ def echo(y, rng):
     for k in (1, 2):
         out[k * delay:] += gain ** k * y[:-k * delay]
     return out
+
+
+def place(y, rng, picture, where):
+    """(2, samples) of a guitar in a mix: at `where`, or as `picture`, "wide" or "middle", tells."""
+    if picture == "wide":
+        return widen(y, rng)
+    return pan(y, rng.uniform(-0.06, 0.06) if picture == "middle" else where)
 
 
 def attacks(y, notes):
@@ -216,7 +227,7 @@ class Guitars(Songs):
         late = LAG.get(self.stems(song)[name]["plugin_name"].split("/")[-1], 0)
         return self.stem_notes(song, name, window, late)
 
-    def slakh_guitars(self, song, window, rng, replayed):
+    def slakh_guitars(self, song, window, rng, replayed, picture=None):
         parts, notes, wide = [], [], rng.random() < 0.6
         guitars = [(name, about) for name, about in self.stems(song).items() if about["inst_class"] == "Guitar"]
         for k, (name, about) in enumerate(guitars):
@@ -238,12 +249,12 @@ class Guitars(Songs):
                     continue
                 played = [(a, b, p + 12 * off) for a, b, p in played]
                 y = tone(y, rng, 4) if rng.random() < 0.5 else y
-            place = (-1) ** k * rng.uniform(0.4, 1) if wide and len(guitars) > 1 else rng.uniform(-0.6, 0.6)
-            parts.append(pan(y / level(y) * 10 ** (rng.normal(0, 2) / 20), place))
+            where = (-1) ** k * rng.uniform(0.4, 1) if wide and len(guitars) > 1 else rng.uniform(-0.6, 0.6)
+            parts.append(place(y / level(y) * 10 ** (rng.normal(0, 2) / 20), rng, picture, where))
             notes += played
         return parts, notes
 
-    def recorded_guitar(self, rng, source):
+    def recorded_guitar(self, rng, source, picture=None):
         """A guitarist of GuitarSet or Guitar-TECHS: ((2, samples), notes)."""
         if source == "guitarset":
             name = self.guitarset[rng.integers(len(self.guitarset))]
@@ -263,7 +274,8 @@ class Guitars(Songs):
         else:
             y = amplifier(load(path, start, N), rng)
         y = echo(y, rng) if source == "techs" and rng.random() < 0.2 else y
-        return pan(y / level(y) * 10 ** (rng.normal(0, 2) / 20), rng.uniform(-0.8, 0.8)), excerpt(notes, start)
+        y, where = y / level(y) * 10 ** (rng.normal(0, 2) / 20), rng.uniform(-0.8, 0.8)
+        return place(y, rng, picture, where), excerpt(notes, start)
 
     def as_is(self, song, window):
         y, guitars, notes = np.zeros(N, np.float32), np.zeros(N, np.float32), []
@@ -277,32 +289,39 @@ class Guitars(Songs):
         return (np.stack([y, y]), guitars, notes) if len(notes) >= 4 else None
 
     def mix(self, kind, rng):
-        kind, alone = kind.replace(" alone", ""), kind.endswith("alone")
+        alone, record = kind.endswith(" alone"), kind.endswith(" on record")
+        kind = kind.removesuffix(" alone").removesuffix(" on record")
         own = kind in ("song", "replayed", "as is")  # the song's own guitars are used
         song, window = self.pick(rng, "Guitar" if own else None)
         if kind == "as is":
             return self.as_is(song, window)
         if kind == "none":
-            y = self.band(rng, song, window, ("Guitar",))
-            return y + self.singing(rng) if rng.random() < 0.5 else y, np.zeros(N, np.float32), []
+            y = self.band(rng, song, window, ("Guitar",), record)
+            return y + self.singing(rng, record) if rng.random() < 0.5 else y, np.zeros(N, np.float32), []
+        picture = rng.choice(["wide", "middle", "lead"], p=[0.65, 0.15, 0.2]) if record else None
+        lead, picture = picture == "lead", "wide" if picture == "lead" else picture
         if own:
-            parts, notes = self.slakh_guitars(song, window, rng, kind == "replayed")
+            parts, notes = self.slakh_guitars(song, window, rng, kind == "replayed", picture)
         else:
             sources = [kind] if kind != "duo" else ["techs", "guitarset" if rng.random() < 0.3 else "techs"]
-            parts, notes = zip(*(self.recorded_guitar(rng, source) for source in sources))
+            parts, notes = zip(*(self.recorded_guitar(rng, source, picture) for source in sources))
             notes = sum(notes, [])
         if len(notes) < 4:
             return None
         y = sum(parts)
+        if lead:
+            solo, more = self.recorded_guitar(rng, "techs", "middle")
+            y, notes = y + solo * 10 ** (rng.uniform(-2, 7) / 20), notes + more
         y = room(y, rng) if rng.random() < 0.5 else y
-        y = y / level(y.mean(axis=0))
+        side = level((y[0] - y[1]) / 2) if record else 0
+        y = y / (level(y.mean(axis=0)) + side) * (2 ** 0.5 if record else 1)
         if alone:
-            return y, y.mean(axis=0), notes
-        y = y * 10 ** (rng.uniform(-10, 3) / 20)
+            return y, y, notes
+        y = y * 10 ** (rng.uniform(*((-17, 0) if record else (-10, 3))) / 20)
         # (a band whose keyboards are left out loses fewer of the guitar's notes to them)
         skip = () if own or rng.random() < 0.75 else ("Piano", "Organ", "Synth Pad", "Synth Lead")
-        out = y + self.band(rng, song, window, ("Guitar", *skip))
-        return out + self.singing(rng) if rng.random() < 0.4 else out, y.mean(axis=0), notes
+        out = y + self.band(rng, song, window, ("Guitar", *skip), record)
+        return out + self.singing(rng, record) if rng.random() < (0.85 if record else 0.4) else out, y, notes
 
 
 if __name__ == "__main__":
