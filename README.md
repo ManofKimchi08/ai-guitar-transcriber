@@ -99,11 +99,14 @@ An end-to-end AI music transcription suite that isolates band instruments (Drums
 
 ## 📝 최신 업데이트 내역 (Release Notes & Changelog)
 
-### 🏷️ 다음 버전 (아직 릴리즈 전) - 기타와 베이스도 새 모델로
+### 🏷️ Version 1.7.0 (2026-12-25) - 기타와 베이스도 새 모델로
+
+> **태그 (Tags):** `v1.7.0`, `guitar-transcription`, `bass-transcription`, `neural-network`
+> 전체 릴리즈 노트: [docs/releases/v1.7.0.md](docs/releases/v1.7.0.md)
 
 학습에 쓰지 않은 연주의 정답과 비교한 F입니다(빠뜨린 음과 잘못 적은 음을 함께 따진 점수, 1이 만점). 모두 앱처럼 Demucs로 분리한 소리로 쟀습니다.
 
-| 기타 음 찾기 | v1.6.0 | 새 모델 |
+| 기타 음 찾기 | v1.6.0 | v1.7.0 |
 |---|---|---|
 | 실제로 녹음된 팝 69곡의 30초씩 | 0.26 | **0.42** |
 | 일렉 기타 솔로 12곡, 4dB 큰 밴드 반주와 함께 | 0.52 | **0.73** |
@@ -111,7 +114,7 @@ An end-to-end AI music transcription suite that isolates band instruments (Drums
 | 통기타 연주 12곡, 4dB 큰 밴드 반주와 함께 | 0.53 | **0.78** |
 | 가상 악기로 만든 밴드 곡 24개 | 0.39 | **0.61** |
 
-| 베이스 음 찾기 | v1.6.0 | 새 모델 |
+| 베이스 음 찾기 | v1.6.0 | v1.7.0 |
 |---|---|---|
 | 실제로 녹음된 팝 34곡의 30초씩 | 0.44 | **0.72** |
 | 전기 베이스 연주 17곡, 4dB 큰 밴드 반주와 함께 | 0.68 | **0.84** |
@@ -479,7 +482,7 @@ ai_band_transcriber/
 │   └── youtube_downloader.py  # yt-dlp 유튜브 고음질 오디오 다운로더
 │
 ├── docs/                      # 문서 및 스크린샷 에셋
-│   ├── releases/                  # 버전별 릴리즈 노트 (v1.3.0.md, v1.4.0.md, v1.5.1.md, v1.6.0.md ...)
+│   ├── releases/                  # 버전별 릴리즈 노트 (v1.3.0.md, v1.4.0.md, v1.6.0.md, v1.7.0.md ...)
 │   └── images/
 │       ├── one_click_setup.png    # 원클릭 실행 & 자동 설치 안내
 │       ├── gui_main.png           # 메인 GUI (다크 모드, 예시 곡)
