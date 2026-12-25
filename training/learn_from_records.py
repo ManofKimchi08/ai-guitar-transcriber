@@ -137,7 +137,8 @@ def prepare(folder):
             down = 10 ** (min(-4, rng.uniform(-20, -10) - (own - mix)) / 20)
             up = 10 ** (rng.uniform(0, 4) / 20)
             quiet = y + (down - 1) * tracks["guitar"] + (up - 1) * tracks["vocals"]
-            np.savez_compressed(f"{folder}/records/{name}.b.npz", heard=heard(GUITAR, separate([quiet])))
+            quiet = separate([quiet.astype(np.float32)])
+            np.savez_compressed(f"{folder}/records/{name}.b.npz", heard=heard(GUITAR, quiet))
         np.savez_compressed(f"{folder}/records/{name}.a.npz", heard=sounds)
         print(k + 1, "of", len(songs), flush=True)
 
@@ -256,7 +257,8 @@ def main():
     command = commands.add_parser("train")
     command.add_argument("data")
     command.add_argument("out")
-    command.add_argument("--teachers", nargs="+", required=True, help="weights (.npz) of the networks that say what is there")
+    command.add_argument("--teachers", nargs="+", required=True,
+                         help="weights (.npz) of the networks that say what is there")
     command.add_argument("--start", help="weights to train on from; the first teacher's if not given")
     command.add_argument("--steps", type=int, default=1200)
     command.add_argument("--rate", type=float, default=6e-4)

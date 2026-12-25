@@ -7,14 +7,17 @@ app went by before, were trained on clean recordings. These networks were traine
 mixes whose notes are known, after Demucs had taken them apart (500 for the bass, 1700 for the
 guitars and as much music again that is mixed while training: training/make_bass_mixes.py,
 make_guitar_mixes.py, guitar_parts.py, train_string_net.py), and they hear the other tracks as well.
+The one for the guitars then learnt from 597 real songs, given away by their artists, in which it
+had said itself which notes are there, and from the same songs with their guitars turned down
+(training/learn_from_records.py; training/records.csv names them): 0.41 -> 0.42 on the pop songs below.
 
 F of the notes (right pitch, start within 50 ms) on music they were not trained on, before -> now:
   guitars
-  - half a minute each of 69 pop songs of the RWC Music Database, as they were recorded: 0.26 -> 0.41
-    (start within 100 ms: 0.34 -> 0.44), better in 56 songs and worse in 6
-  - EGSet12, 12 electric guitar solos, in a band 4 dB louder: 0.52 -> 0.71; without a band, but
-    still taken through Demucs: 0.73 -> 0.81
-  - GuitarSet's sixth player, acoustic guitar, in a band 4 dB louder: 0.53 -> 0.76
+  - half a minute each of 69 pop songs of the RWC Music Database, as they were recorded: 0.26 -> 0.42
+    (start within 100 ms: 0.34 -> 0.45), better in 58 songs and worse in 4
+  - EGSet12, 12 electric guitar solos, in a band 4 dB louder: 0.52 -> 0.73; without a band, but
+    still taken through Demucs: 0.73 -> 0.83
+  - GuitarSet's sixth player, acoustic guitar, in a band 4 dB louder: 0.53 -> 0.78
   - 24 songs of Slakh2100's test set as they are: 0.39 -> 0.61
   bass
   - half a minute each of 34 pop songs of the RWC Music Database: 0.44 -> 0.72

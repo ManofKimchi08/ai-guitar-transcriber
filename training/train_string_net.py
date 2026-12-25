@@ -9,7 +9,8 @@ DATA_DIR/<guitar|bass>_mixes/<train|validation>/*.npz are the examples of make_g
 make_bass_mixes.py; half of what the guitar network learns from is mixed here, of guitar_parts.py's
 guitars, bands and singers. 100 steps take 105 seconds on 4 CPU cores, for the guitar 150. Every 500
 steps the notes found in the validation examples are scored (F: right pitch, start within 50 ms), and
-the best weights so far are written to OUT.npz.
+the best weights so far are written to OUT.npz. learn_from_records.py then trains the guitar network
+on with real songs.
 """
 
 import argparse

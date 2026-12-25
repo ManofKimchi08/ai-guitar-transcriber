@@ -105,10 +105,10 @@ An end-to-end AI music transcription suite that isolates band instruments (Drums
 
 | 기타 음 찾기 | v1.6.0 | 새 모델 |
 |---|---|---|
-| 실제로 녹음된 팝 69곡의 30초씩 | 0.26 | **0.41** |
-| 일렉 기타 솔로 12곡, 4dB 큰 밴드 반주와 함께 | 0.52 | **0.71** |
-| 같은 솔로, 반주 없이 | 0.73 | **0.81** |
-| 통기타 연주 12곡, 4dB 큰 밴드 반주와 함께 | 0.53 | **0.76** |
+| 실제로 녹음된 팝 69곡의 30초씩 | 0.26 | **0.42** |
+| 일렉 기타 솔로 12곡, 4dB 큰 밴드 반주와 함께 | 0.52 | **0.73** |
+| 같은 솔로, 반주 없이 | 0.73 | **0.83** |
+| 통기타 연주 12곡, 4dB 큰 밴드 반주와 함께 | 0.53 | **0.78** |
 | 가상 악기로 만든 밴드 곡 24개 | 0.39 | **0.61** |
 
 | 베이스 음 찾기 | v1.6.0 | 새 모델 |
@@ -121,8 +121,9 @@ An end-to-end AI music transcription suite that isolates band instruments (Drums
 
 - **기타·베이스:** 밴드 곡에서 분리한 소리로 직접 학습한 신경망이 음을 찾습니다. 분리할 때 다른 트랙으로 새어 나간 음도 찾습니다.
 - **반주 속의 작은 기타:** 음반의 기타는 소리가 작아도 좌우로 넓게 퍼져 있습니다. 새 모델은 왼쪽과 오른쪽의 차이까지 듣고, 피아노·보컬 트랙도 따로 들어 피아노 음을 기타로 적는 일을 줄입니다.
+- **실제 노래로 학습:** 기타 모델은 아티스트가 무료로 공개한 노래 597곡으로도 배웠습니다. 같은 노래에서 기타 소리만 줄인 판도 함께 들려줬습니다.
 - **낮은 베이스 음:** 4현 베이스의 가장 낮은 줄(미)보다 낮은 음은 악보에서 빠졌는데, 이제 한 옥타브 올려 적습니다. MIDI 파일에는 원래 높이로 들어갑니다.
-- **리드·리듬 나누기:** 음 하나하나의 좌우 위치를 보고 나눕니다. 기타 두 대가 있는 밴드 곡 12개에서 리드 F 0.37 → 0.49, 리듬 0.49 → 0.71입니다.
+- **리드·리듬 나누기:** 음 하나하나의 좌우 위치를 보고 나눕니다. 기타 두 대가 있는 밴드 곡 12개에서 리드 F 0.37 → 0.48, 리듬 0.49 → 0.72입니다.
 
 ### 🏷️ Version 1.6.0 (2026-12-23) - 박자와 드럼을 새 모델로, 템포·드럼을 직접 고치는 창
 
@@ -509,6 +510,6 @@ ai_band_transcriber/
 박, 드럼, 기타, 베이스 신경망은 공개 데이터로 학습했습니다. 앱에는 학습한 가중치만 들어 있고 음원은 없습니다. 자세한 출처와 이용 조건은 `training/` 폴더의 코드에 있습니다.
 - **드럼**: [STAR Drums](https://zenodo.org/records/15690078) (Weber et al.), [E-GMD](https://magenta.tensorflow.org/datasets/e-gmd) (Callender et al., CC BY 4.0), [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) (Gillick et al., CC BY 4.0), [StemGMD](https://zenodo.org/records/7882857) (Mezza et al., CC BY 4.0), [GuitarSet](https://zenodo.org/records/3371780) (Xi et al.)
 - **박**: [Ballroom](https://github.com/CPJKU/BallroomAnnotations), GuitarSet, [BabySlakh](https://zenodo.org/records/4603870) (Manilow et al.), [GTZAN](https://github.com/TempoBeatDownbeat/gtzan_tempo_beat)
-- **기타** (모두 CC BY 4.0): [Slakh2100](https://zenodo.org/records/4599666) (Manilow et al.), [Guitar-TECHS](https://zenodo.org/records/14963133) (Pedroza et al.), GuitarSet, [VocalSet](https://zenodo.org/records/1442513) (Wilkins et al.). 시험에만 쓴 것: [EGSet12](https://zenodo.org/records/11406378) (Pedroza et al.), RWC 음악 데이터베이스의 팝 (Goto et al., CC BY-NC 4.0)
+- **기타** (연주 자료는 모두 CC BY 4.0): [Slakh2100](https://zenodo.org/records/4599666) (Manilow et al.), [Guitar-TECHS](https://zenodo.org/records/14963133) (Pedroza et al.), GuitarSet, [VocalSet](https://zenodo.org/records/1442513) (Wilkins et al.). 그리고 [Free Music Archive](https://huggingface.co/datasets/benjamin-paine/free-music-archive-full)의 CC BY 노래 597곡: 곡마다 아티스트, 제목, 이용 조건을 [training/records.csv](training/records.csv)에 적었습니다. 시험에만 쓴 것: [EGSet12](https://zenodo.org/records/11406378) (Pedroza et al.), RWC 음악 데이터베이스의 팝 (Goto et al., CC BY-NC 4.0)
 - **베이스** (모두 CC BY 4.0): Slakh2100, [FiloBass](https://zenodo.org/records/10069709) (Riley & Dixon), [NSynth](https://magenta.tensorflow.org/datasets/nsynth) (Engel et al.), VocalSet. 시험에만 쓴 것: [IDMT-SMT-Bass-Single-Track](https://zenodo.org/records/7544099) (Abeßer et al., CC BY-NC-ND 4.0), RWC 음악 데이터베이스의 팝
 - 자동 시험용 연주 두 조각(`tests/data`)은 E-GMD에서 가져왔습니다(CC BY 4.0).

@@ -48,8 +48,8 @@ SWAP_MARGIN = 1.0                # centre this many more pitch classes per frame
 TEXTURE_WINDOW_SEC = 1.0
 CHORDAL_POLYPHONY = 2.0
 # The guitar network (string_net.py) adds fewer notes to a melody and leaves some out of a chord. On
-# recordings of a player it was not trained on, in band mixes: 88% of the accompaniments' windows
-# were chords at 1.6 (92% by the true notes) and 3% of the solos'
+# recordings of a player it was not trained on, in band mixes: 90% of the accompaniments' windows
+# were chords at 1.6 (92% by the true notes) and 2% of the solos'
 NETWORK_POLYPHONY = 1.6
 
 
