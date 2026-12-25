@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from src.guitar_splitter import split_guitar_track
 from src.drum_transcriber import transcribe_drums
-from src.tab_builder import optimize_tablature, build_musicxml_score, assign_chord_strings, quantize_onsets, GUITAR_TUNING, BASS_TUNING
+from src.tab_builder import (optimize_tablature, build_musicxml_score, assign_chord_strings, quantize_onsets,
+                             GUITAR_TUNING, BASS_TUNING)
 from src.tab_builder import BAR_DIVISIONS, SIXTEENTH
 from src.tab_builder import estimate_key
 from src.chord_recognizer import STANDARD_VOICINGS, candidate_voicings
@@ -140,6 +141,19 @@ class TestBandTranscriber(unittest.TestCase):
         tree = ET.parse(xml_out)
         root = tree.getroot()
         self.assertEqual(root.tag, "score-partwise")
+
+    def test_bass_notes_off_the_tab(self):
+        """Notes under a four-string bass's E are written an octave up; high ones are fretted past the 15th."""
+        midi = pretty_midi.PrettyMIDI()
+        midi.instruments.append(pretty_midi.Instrument(program=33))
+        midi.instruments[0].notes = [pretty_midi.Note(velocity=90, pitch=p, start=k * 0.5, end=k * 0.5 + 0.4)
+                                     for k, p in enumerate((26, 28, 40, 58, 62, 60))]
+        bass_mid, xml_out = (os.path.join(self.test_dir, name) for name in ("low_bass.mid", "low_bass.musicxml"))
+        midi.write(bass_mid)
+        build_musicxml_score("", bass_mid, "", "", xml_out, selected_parts=["bass"])
+        written = [BASS_TUNING[int(t.findtext("string"))] + int(t.findtext("fret"))
+                   for t in ET.parse(xml_out).getroot().iter("technical")]
+        self.assertEqual(written, [38, 28, 40, 58, 62, 60])
 
     def test_chord_voicings_stay_playable(self):
         """Every recognizer voicing (open and barre) must come back from MIDI as a playable shape."""
@@ -440,46 +454,83 @@ class TestGuitarEngine(unittest.TestCase):
                 (old if available else bp).assert_not_called()
 
 
-class TestPipelineLeftovers(unittest.TestCase):
-    def test_skipped_part_leaves_no_old_midi(self):
-        """A part this run skips (a mono guitar with no chords has no rhythm part) must not
-        keep an earlier run's MIDI in the song's folder, where it passes for this run's."""
+class TestPipelineRun(unittest.TestCase):
+    """The pipeline's own part of the work, with the engines mocked."""
+
+    def setUp(self):
         import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.song, self.out = os.path.join(tmp.name, "song.wav"), os.path.join(tmp.name, "out")
+        sf.write(self.song, np.zeros(22050), 22050)
+        self.stems, self.midi = (os.path.join(self.out, "song", d) for d in ("stems", "midi"))
+        os.makedirs(self.stems)
+        os.makedirs(self.midi)
+        for name in ("drums", "bass", "guitar", "lead", "rhythm"):
+            sf.write(os.path.join(self.stems, name + ".wav"), np.zeros(22050), 22050)
+
+    def run_pipeline(self, **mocks):
+        """The pipeline's result, and its mocks by name. `mocks`: what those that differ do."""
         from unittest import mock
         import src.pipeline as pipeline
 
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        song = os.path.join(tmp.name, "song.wav")
-        sf.write(song, np.zeros(22050), 22050)
-        stems = os.path.join(tmp.name, "out", "song", "stems")
-        midi = os.path.join(tmp.name, "out", "song", "midi")
-        os.makedirs(stems)
-        os.makedirs(midi)
-        for name in ("drums", "bass", "guitar", "lead"):
-            sf.write(os.path.join(stems, name + ".wav"), np.zeros(22050), 22050)
-        stale = os.path.join(midi, "rhythm_guitar.mid")
-        open(stale, "wb").close()
-
-        def write_midi(wav, mid, **kwargs):
+        def write(wav, mid, *args, **kwargs):
             open(mid, "wb").close()
 
-        with mock.patch.object(pipeline, "split_guitar_track",
-                               return_value={"lead": os.path.join(stems, "lead.wav"), "rhythm": None,
-                                             "method": "mono-texture", "chordal_share": 0.0}), \
-                mock.patch.object(pipeline, "gate_stem", return_value=1.0), \
-                mock.patch.object(pipeline, "transcribe_drums", side_effect=write_midi), \
-                mock.patch.object(pipeline, "transcribe_pitch", side_effect=write_midi), \
-                mock.patch.object(pipeline, "analyze_beat_map",
-                                  return_value={"bpm": 120.0, "downbeat": 0.0, "beats": [], "beats_per_bar": 4}), \
-                mock.patch.object(pipeline, "build_musicxml_score"), \
-                mock.patch.object(pipeline, "export_score_to_pdf", return_value=None):
-            result = pipeline.run_pipeline(song, os.path.join(tmp.name, "out"), skip_separation=True,
-                                           lyrics=False, log=lambda *a: None)
+        does = {"split_guitar_track": {"return_value": {"lead": os.path.join(self.stems, "lead.wav"), "rhythm": None,
+                                                        "method": "mono-texture", "chordal_share": 0.0}},
+                "gate_stem": {"return_value": 1.0}, "transcribe_drums": {"side_effect": write},
+                "transcribe_pitch": {"side_effect": write}, "transcribe_guitar": {"side_effect": write},
+                "analyze_beat_map": {"return_value": {"bpm": 120.0, "downbeat": 0.0, "beats": [], "beats_per_bar": 4}},
+                "build_musicxml_score": {}, "export_score_to_pdf": {"return_value": None}}
+        patch = mock.patch.multiple(pipeline, **{k: mock.Mock(**v) for k, v in {**does, **mocks}.items()})
+        with patch:
+            result = pipeline.run_pipeline(self.song, self.out, skip_separation=True, lyrics=False, log=lambda *a: None)
+            return result, {k: getattr(pipeline, k) for k in {**does, **mocks}}
 
+    def test_skipped_part_leaves_no_old_midi(self):
+        """A part this run skips (a mono guitar with no chords has no rhythm part) must not
+        keep an earlier run's MIDI in the song's folder, where it passes for this run's."""
+        stale = os.path.join(self.midi, "rhythm_guitar.mid")
+        open(stale, "wb").close()
+        result, _ = self.run_pipeline()
         self.assertNotIn("rhythm", result["midi_paths"])
         self.assertFalse(os.path.exists(stale))
-        self.assertTrue(os.path.exists(os.path.join(midi, "lead_guitar.mid")))
+        self.assertTrue(os.path.exists(os.path.join(self.midi, "lead_guitar.mid")))
+
+    def test_guitar_notes_are_shared_out(self):
+        """The network hears the whole guitar once; lead and rhythm get their share of its notes."""
+        notes = [(0.1, 0.3, 64, 90), (0.1, 0.3, 45, 80), (0.5, 0.7, 67, 90)]
+        parts = {"lead": os.path.join(self.stems, "lead.wav"), "rhythm": os.path.join(self.stems, "rhythm.wav"),
+                 "method": "stereo"}
+        result, used = self.run_pipeline(
+            hear_notes={"return_value": notes}, split_guitar_track={"return_value": parts},
+            share_notes={"return_value": ([notes[0], notes[2]], [notes[1]])})
+        self.assertEqual(used["split_guitar_track"].call_args.kwargs["notes"], notes)
+        used["transcribe_guitar"].assert_not_called()
+        for part, pitches in (("lead", [64, 67]), ("rhythm", [45])):
+            midi = pretty_midi.PrettyMIDI(result["midi_paths"][part])
+            self.assertEqual([n.pitch for i in midi.instruments for n in i.notes], pitches)
+
+    def test_without_the_guitar_network(self):
+        """Each part is then heard by basic-pitch in its own track, as before."""
+        parts = {"lead": os.path.join(self.stems, "lead.wav"), "rhythm": os.path.join(self.stems, "rhythm.wav"),
+                 "method": "stereo"}
+        result, used = self.run_pipeline(hear_notes={"side_effect": FileNotFoundError("guitar_net.npz")},
+                                         split_guitar_track={"return_value": parts})
+        self.assertEqual([c.args[2] for c in used["transcribe_guitar"].call_args_list], ["guitar_lead", "guitar_rhythm"])
+        self.assertLessEqual({"lead", "rhythm"}, set(result["midi_paths"]))
+
+    def test_the_bass_network_and_without_it(self):
+        """The bass's notes are the network's; without it TorchCREPE follows the bass, as before."""
+        result, used = self.run_pipeline(hear_notes={"return_value": [(0.1, 0.3, 33, 90), (0.5, 0.7, 26, 80)]},
+                                         share_notes={"return_value": ([], [])})
+        midi = pretty_midi.PrettyMIDI(result["midi_paths"]["bass"])
+        self.assertEqual([(i.program, [n.pitch for n in i.notes]) for i in midi.instruments], [(33, [33, 26])])
+        used["transcribe_pitch"].assert_not_called()
+        result, used = self.run_pipeline(hear_notes={"side_effect": FileNotFoundError("bass_net.npz")})
+        self.assertEqual([c.kwargs["instrument_name"] for c in used["transcribe_pitch"].call_args_list], ["bass"])
+        self.assertIn("bass", result["midi_paths"])
 
 
 if __name__ == "__main__":

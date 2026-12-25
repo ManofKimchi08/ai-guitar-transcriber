@@ -99,6 +99,35 @@ An end-to-end AI music transcription suite that isolates band instruments (Drums
 
 ## 📝 최신 업데이트 내역 (Release Notes & Changelog)
 
+### 🏷️ Version 1.7.0 (2026-12-25) - 기타와 베이스도 새 모델로
+
+> **태그 (Tags):** `v1.7.0`, `guitar-transcription`, `bass-transcription`, `neural-network`
+> 전체 릴리즈 노트: [docs/releases/v1.7.0.md](docs/releases/v1.7.0.md)
+
+학습에 쓰지 않은 연주의 정답과 비교한 F입니다(빠뜨린 음과 잘못 적은 음을 함께 따진 점수, 1이 만점). 모두 앱처럼 Demucs로 분리한 소리로 쟀습니다.
+
+| 기타 음 찾기 | v1.6.0 | v1.7.0 |
+|---|---|---|
+| 실제로 녹음된 팝 69곡의 30초씩 | 0.26 | **0.42** |
+| 일렉 기타 솔로 12곡, 4dB 큰 밴드 반주와 함께 | 0.52 | **0.73** |
+| 같은 솔로, 반주 없이 | 0.73 | **0.83** |
+| 통기타 연주 12곡, 4dB 큰 밴드 반주와 함께 | 0.53 | **0.78** |
+| 가상 악기로 만든 밴드 곡 24개 | 0.39 | **0.61** |
+
+| 베이스 음 찾기 | v1.6.0 | v1.7.0 |
+|---|---|---|
+| 실제로 녹음된 팝 34곡의 30초씩 | 0.44 | **0.72** |
+| 전기 베이스 연주 17곡, 4dB 큰 밴드 반주와 함께 | 0.68 | **0.84** |
+| 같은 연주, 반주 없이 | 0.71 | **0.92** |
+| 콘트라베이스 연주 8곡, 4dB 큰 밴드 반주와 함께 | 0.62 | **0.92** |
+| 가상 악기로 만든 밴드 곡 24개 | 0.55 | **0.89** |
+
+- **기타·베이스:** 밴드 곡에서 분리한 소리로 직접 학습한 신경망이 음을 찾습니다. 분리할 때 다른 트랙으로 새어 나간 음도 찾습니다.
+- **반주 속의 작은 기타:** 음반의 기타는 소리가 작아도 좌우로 넓게 퍼져 있습니다. 새 모델은 왼쪽과 오른쪽의 차이까지 듣고, 피아노·보컬 트랙도 따로 들어 피아노 음을 기타로 적는 일을 줄입니다.
+- **실제 노래로 학습:** 기타 모델은 아티스트가 무료로 공개한 노래 597곡으로도 배웠습니다. 같은 노래에서 기타 소리만 줄인 판도 함께 들려줬습니다.
+- **낮은 베이스 음:** 4현 베이스의 가장 낮은 줄(미)보다 낮은 음은 악보에서 빠졌는데, 이제 한 옥타브 올려 적습니다. MIDI 파일에는 원래 높이로 들어갑니다.
+- **리드·리듬 나누기:** 음 하나하나의 좌우 위치를 보고 나눕니다. 기타 두 대가 있는 밴드 곡 12개에서 리드 F 0.37 → 0.48, 리듬 0.49 → 0.72입니다.
+
 ### 🏷️ Version 1.6.0 (2026-12-23) - 박자와 드럼을 새 모델로, 템포·드럼을 직접 고치는 창
 
 > **태그 (Tags):** `v1.6.0`, `drum-transcription`, `beat-tracking`, `tempo-editor`
@@ -221,14 +250,16 @@ Slakh·GuitarSet·IDMT·MDB-Drums·Ballroom의 정답과 비교하고, PC에서 
 - **리드/리듬 기타 분리 (스테레오 위치)**: 시간-주파수 칸마다 좌우 채널이 얼마나 같은지를 비교해, 가운데에 있는 소리(보통 솔로)는 리드 기타로, 좌우로 벌려 녹음한 더블트래킹 백킹은 리듬 기타로 나눕니다. 예전 Mid-Side 방식은 리드 트랙에 리듬 기타 절반이 그대로 섞였습니다 (합성 믹스 기준 리드 멜로디 채보 정확도 0% → 53~78%).
   - 두 리듬 테이크가 순간적으로 위상이 맞아 '가운데 소리'처럼 보이는 것은, 0.4초 동안 계속 가운데인지도 함께 따져 걸러냅니다. 리듬 기타를 ±60%만 벌린 믹스도 나뉩니다.
   - 리듬 기타 한 대가 가운데, 솔로가 한쪽에 있는 믹스는 코드를 치는 쪽을 리듬으로 자동 판별합니다.
+  - 악보의 음은 음마다 기본음이 어디에 있는지를 따로 재서 나눕니다. 가운데에 있으면 리드, 아니면 리듬입니다.
   - 기타가 모노로 녹음된 곡은 위치로 나눌 수 없어, 1초마다 화음을 치는지 보고 화음 구간은 리듬으로, 단음 구간은 리드로 보냅니다. 리드 없이 리듬 기타만 좌우에 있으면 리드는 건너뜁니다.
   - 코드 인식은 좌우 채널을 따로 분석해 더하므로, 음정이 조금씩 다른 두 테이크가 섞이며 3음이 상쇄돼 F를 F5로 읽는 일이 줄었습니다.
   - 한계: 리드가 가운데에서 25% 이상 치우치거나 리듬 기타가 가운데 가까이 있으면 잘 나뉘지 않고, 리듬 기타를 ±60%만 벌린 곡은 리드가 없어도 리드 파트가 생길 수 있습니다.
 
-### 2. 🧠 basic-pitch 다성 기타 인식 & TorchCREPE GPU 피치 추적
-- **기타 (리드·리듬)**: basic-pitch로 동시에 울리는 음을 모두 찾습니다. 기타 여러 대가 겹쳐도 모든 음이 적힙니다.
-- **TorchCREPE 심층 신경망 (베이스·보컬)**: 360-bin Viterbi 디코딩으로 옥타브 건너뜀(Octave Jump)과 고스트 노트를 막습니다.
-- **basic-pitch가 없을 때**: 리드 기타는 TorchCREPE로, 리듬 기타는 CQT 크로마 코드 인식(개방현·바레 보이싱)으로 채보합니다.
+### 2. 🧠 기타·베이스 신경망 & TorchCREPE GPU 피치 추적
+- **기타 신경망** (`src/string_net.py`): 동시에 울리는 기타 음을 모두 찾는 작은 신경망(0.9MB)입니다. 여러 대가 겹쳐도 됩니다. Demucs로 분리한 30초짜리 연주 1,700개와 학습하면서 새로 섞은 연주로 학습했습니다. 기타 트랙과 함께 피아노·보컬·그 밖의 악기 트랙, 전체 소리, 좌우의 차이도 들어 작은 기타와 다른 트랙으로 새어 나간 기타 음까지 찾습니다. 처음 보는 일렉 기타 솔로에서 F는 반주가 있을 때 0.71, 없을 때 0.81이고, 실제로 녹음된 팝 69곡에서는 0.41입니다.
+- **베이스 신경망** (`src/string_net.py`): 기타 신경망과 같은 구조(0.8MB)를 분리한 베이스 연주 500개로 따로 학습했습니다. 한 번에 한 음씩 적고, 5현 베이스의 낮은 음까지 찾습니다. 처음 듣는 전기 베이스 연주에서 F는 반주가 있을 때 0.84, 없을 때 0.92입니다.
+- **TorchCREPE 심층 신경망 (보컬)**: 360-bin Viterbi 디코딩으로 옥타브 건너뜀(Octave Jump)과 고스트 노트를 막습니다.
+- **기타·베이스 신경망을 쓸 수 없을 때**: 베이스는 TorchCREPE가, 기타는 basic-pitch가 대신합니다. basic-pitch도 없으면 리드 기타는 TorchCREPE로, 리듬 기타는 CQT 크로마 코드 인식(개방현·바레 보이싱)으로 채보합니다.
 - **충돌 방지(Collision-free) 현 할당**: 화음 구성음 간 동일 줄 충돌을 자동 회피하여 실제 연주 가능한 타브 운지 계산.
 - **드럼 신경망** (`src/drum_net.py`): 킥·스네어·클로즈/오픈 하이햇·탐·크래시·라이드의 타격을 직접 찾는 작은 신경망(0.8MB)입니다. Demucs로 분리한 드럼으로도 학습했습니다. 처음 보는 밴드 곡 23개에서 전체 F 0.85입니다. 크래시와 라이드를 서로 바꿔 적는 곡이 있어, 드럼 보정 창에서 곡 전체를 한 번에 고칠 수 있습니다. 신경망을 쓸 수 없으면 주파수 대역별 어택 규칙이 대신합니다.
 
@@ -430,7 +461,8 @@ ai_band_transcriber/
 │   ├── ui_theme.py            # GUI 색상 (Windows 라이트/다크 모드를 따름)
 │   ├── separator.py           # Meta Demucs 6-stem 음원 분리
 │   ├── guitar_splitter.py     # 스테레오 위치(센터 추출) 기반 Lead / Rhythm 기타 분리
-│   ├── pitch_transcriber.py   # 기타 basic-pitch 다성 인식, 베이스·보컬 TorchCREPE F0 추적
+│   ├── string_net.py          # 기타와 베이스 음을 찾는 신경망 (가중치: guitar_net.npz, bass_net.npz)
+│   ├── pitch_transcriber.py   # 보컬 TorchCREPE F0 추적, 신경망을 쓸 수 없을 때의 베이스(TorchCREPE)와 기타(basic-pitch)
 │   ├── chord_recognizer.py    # CQT 크로마 기반 기타 코드 인식기 (basic-pitch가 없을 때)
 │   ├── drum_transcriber.py    # 드럼 채보 (신경망, 쓸 수 없으면 대역별 어택 규칙)
 │   ├── drum_net.py / .npz     # 드럼 타격을 찾는 신경망과 가중치
@@ -450,7 +482,7 @@ ai_band_transcriber/
 │   └── youtube_downloader.py  # yt-dlp 유튜브 고음질 오디오 다운로더
 │
 ├── docs/                      # 문서 및 스크린샷 에셋
-│   ├── releases/                  # 버전별 릴리즈 노트 (v1.3.0.md, v1.4.0.md, v1.5.1.md, v1.6.0.md ...)
+│   ├── releases/                  # 버전별 릴리즈 노트 (v1.3.0.md, v1.4.0.md, v1.6.0.md, v1.7.0.md ...)
 │   └── images/
 │       ├── one_click_setup.png    # 원클릭 실행 & 자동 설치 안내
 │       ├── gui_main.png           # 메인 GUI (다크 모드, 예시 곡)
@@ -462,7 +494,7 @@ ai_band_transcriber/
 │       ├── tempo_editor.png       # 템포 수정 창
 │       └── drum_fix.png           # 드럼 보정 창
 │
-├── training/                  # 박·드럼 신경망의 학습 코드 (앱 실행에는 필요 없음)
+├── training/                  # 박·드럼·기타 신경망의 학습 코드 (앱 실행에는 필요 없음)
 └── tests/                     # 단위 테스트 및 검증 스크립트
 ```
 
@@ -478,7 +510,9 @@ ai_band_transcriber/
 
 본 프로젝트는 MIT License를 따릅니다. 세부 사항은 [LICENSE](LICENSE) 파일을 참조하십시오.
 
-박과 드럼 신경망은 공개 데이터로 학습했습니다. 앱에는 학습한 가중치만 들어 있고 음원은 없습니다. 자세한 출처와 이용 조건은 `training/` 폴더의 코드에 있습니다.
+박, 드럼, 기타, 베이스 신경망은 공개 데이터로 학습했습니다. 앱에는 학습한 가중치만 들어 있고 음원은 없습니다. 자세한 출처와 이용 조건은 `training/` 폴더의 코드에 있습니다.
 - **드럼**: [STAR Drums](https://zenodo.org/records/15690078) (Weber et al.), [E-GMD](https://magenta.tensorflow.org/datasets/e-gmd) (Callender et al., CC BY 4.0), [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) (Gillick et al., CC BY 4.0), [StemGMD](https://zenodo.org/records/7882857) (Mezza et al., CC BY 4.0), [GuitarSet](https://zenodo.org/records/3371780) (Xi et al.)
 - **박**: [Ballroom](https://github.com/CPJKU/BallroomAnnotations), GuitarSet, [BabySlakh](https://zenodo.org/records/4603870) (Manilow et al.), [GTZAN](https://github.com/TempoBeatDownbeat/gtzan_tempo_beat)
+- **기타** (연주 자료는 모두 CC BY 4.0): [Slakh2100](https://zenodo.org/records/4599666) (Manilow et al.), [Guitar-TECHS](https://zenodo.org/records/14963133) (Pedroza et al.), GuitarSet, [VocalSet](https://zenodo.org/records/1442513) (Wilkins et al.). 그리고 [Free Music Archive](https://huggingface.co/datasets/benjamin-paine/free-music-archive-full)의 CC BY 노래 597곡: 곡마다 아티스트, 제목, 이용 조건을 [training/records.csv](training/records.csv)에 적었습니다. 시험에만 쓴 것: [EGSet12](https://zenodo.org/records/11406378) (Pedroza et al.), RWC 음악 데이터베이스의 팝 (Goto et al., CC BY-NC 4.0)
+- **베이스** (모두 CC BY 4.0): Slakh2100, [FiloBass](https://zenodo.org/records/10069709) (Riley & Dixon), [NSynth](https://magenta.tensorflow.org/datasets/nsynth) (Engel et al.), VocalSet. 시험에만 쓴 것: [IDMT-SMT-Bass-Single-Track](https://zenodo.org/records/7544099) (Abeßer et al., CC BY-NC-ND 4.0), RWC 음악 데이터베이스의 팝
 - 자동 시험용 연주 두 조각(`tests/data`)은 E-GMD에서 가져왔습니다(CC BY 4.0).

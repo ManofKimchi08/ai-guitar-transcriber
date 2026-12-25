@@ -1,6 +1,7 @@
 """
 Pitch Transcriber Module
-High-Accuracy Transcription for Bass, Lead Guitar, and Rhythm Guitar:
+High-Accuracy Transcription for vocals, and for guitars and bass where the networks that
+hear them (string_net.py) cannot be used:
 1. Guitar (lead and rhythm parts): Spotify basic-pitch, polyphonic, so every note of
    every guitar sounding at once is kept (see transcribe_guitar).
 2. Bass & vocals: TorchCREPE 360-bin Convolutional F0 Tracking on GPU (CUDA)

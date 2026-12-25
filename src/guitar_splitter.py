@@ -14,8 +14,8 @@ Some mixes do it the other way round (one rhythm guitar in the middle, the solo 
 to a side), so the part that plays chords becomes the rhythm guitar.
 
 A mono guitar has no stereo image to split by. It is split in time instead: stretches
-where it plays chords (basic-pitch hears 2+ notes at once on average) go to the rhythm
-guitar, single-note stretches to the lead. Before, both parts got the whole guitar, so a
+where it plays chords (several notes at once on average) go to the rhythm guitar,
+single-note stretches to the lead. Before, both parts got the whole guitar, so a
 solo also came out as chords and an accompaniment also as a melody line.
 """
 
@@ -34,6 +34,8 @@ LONG_SEC = 0.4
 # Channel similarity -> centre mask, soft in between: a sound panned up to ~25% off
 # centre still counts as centred, rhythm guitars panned ~60% or more do not
 CENTER_LO, CENTER_HI = 0.85, 0.98
+CENTRED_NOTE = 0.8               # a note more centred than this is the lead's. On 24 band mixes with two or three
+                                 # guitars panned by 40-100%, 0.75 to 0.9 were about as good
 MONO_SIDE_RATIO = 0.01           # side/mid energy below this: no stereo image to split by
 ABSENT_RATIO = 0.03              # a part with less than this share of the energy is absent
 BLOCK_SEC = 30.0                 # processed in blocks: a 4-minute stem in one go needs ~1 GB
@@ -45,6 +47,10 @@ SWAP_MARGIN = 1.0                # centre this many more pitch classes per frame
 # CQT peak counts: AUC 0.71-0.75)
 TEXTURE_WINDOW_SEC = 1.0
 CHORDAL_POLYPHONY = 2.0
+# The guitar network (string_net.py) adds fewer notes to a melody and leaves some out of a chord. On
+# recordings of a player it was not trained on, in band mixes: 90% of the accompaniments' windows
+# were chords at 1.6 (92% by the true notes) and 2% of the solos'
+NETWORK_POLYPHONY = 1.6
 
 
 def channel_similarity(left_spec: np.ndarray, right_spec: np.ndarray, long_frames: int = 0) -> np.ndarray:
@@ -131,18 +137,22 @@ def _normalize(sig: np.ndarray) -> np.ndarray:
     return sig / peak * 0.95 if peak > 1e-6 else sig
 
 
-def chordal_windows(audio_path: str, duration: float):
+def chordal_windows(audio_path: str, duration: float, notes: list = None):
     """Per TEXTURE_WINDOW_SEC window: True where the guitar plays chords, or None without
-    basic-pitch. The measure is basic-pitch's mean polyphony while something sounds
+    basic-pitch. `notes`: what string_net.py heard, [(start, end, ...)]; if not given,
+    basic-pitch listens. The measure is the notes' mean polyphony while something sounds
     (sampled every 50 ms, smoothed over 3 windows): short chord stabs with rests between
     them (jazz comping) count as chords. Averaged over the rests as well, a GuitarSet jazz
     accompaniment came out 23% chords on the PC and lost half its rhythm notes."""
-    try:
-        from basic_pitch import ICASSP_2022_MODEL_PATH
-        from basic_pitch.inference import predict
-        _, _, notes = predict(audio_path, ICASSP_2022_MODEL_PATH)
-    except Exception:
-        return None
+    chordal = NETWORK_POLYPHONY
+    if notes is None:
+        chordal = CHORDAL_POLYPHONY
+        try:
+            from basic_pitch import ICASSP_2022_MODEL_PATH
+            from basic_pitch.inference import predict
+            _, _, notes = predict(audio_path, ICASSP_2022_MODEL_PATH)
+        except Exception:
+            return None
     n = max(1, int(np.ceil(duration / TEXTURE_WINDOW_SEC)))
     starts = np.array([s for s, *_ in notes]) if notes else np.zeros(0)
     ends = np.array([e for _, e, *_ in notes]) if notes else np.zeros(0)
@@ -153,21 +163,22 @@ def chordal_windows(audio_path: str, duration: float):
         sounding = counts[counts > 0]
         poly[k] = sounding.mean() if len(sounding) else 0.0
     from scipy.ndimage import median_filter
-    return median_filter(poly, size=3, mode="nearest") >= CHORDAL_POLYPHONY
+    return median_filter(poly, size=3, mode="nearest") >= chordal
 
 
-def split_guitar_track(input_wav_path: str, output_dir: str) -> dict:
+def split_guitar_track(input_wav_path: str, output_dir: str, notes: list = None) -> dict:
     """
-    Splits a guitar stem into lead and rhythm parts.
+    Splits a guitar stem into lead and rhythm parts. `notes`: the guitar's notes [(start, end,
+    ...)] if they are known already (they tell chords from single notes in a mono guitar).
 
     Returns {"lead": path or None, "rhythm": path or None, "method": ...}; method is
     "stereo" (centre = lead, sides = rhythm), "stereo-swapped" (the centre plays the
     chords: sides = lead, centre = rhythm), "mono-texture" when the stem has no stereo
     image (chord stretches = rhythm, single-note stretches = lead; "chordal_share" says
-    how much is chords), or "mono" when basic-pitch is missing as well (both parts then get
-    the whole guitar). "lead" is None when only one guitar part is there to hear, e.g. two
-    panned rhythm guitars and nothing between; "rhythm" only for a mono guitar that never
-    plays chords.
+    how much is chords, "chordal" which windows are), or "mono" when there are no notes to
+    go by either (both parts then get the whole guitar). "lead" is None when only one guitar
+    part is there to hear, e.g. two panned rhythm guitars and nothing between; "rhythm" only
+    for a mono guitar that never plays chords.
     """
     os.makedirs(output_dir, exist_ok=True)
     lead_path = os.path.join(output_dir, "guitar_lead.wav")
@@ -178,7 +189,7 @@ def split_guitar_track(input_wav_path: str, output_dir: str) -> dict:
     mid = 0.5 * (left + right)
     side = 0.5 * (left - right)
     if np.sum(side ** 2) < MONO_SIDE_RATIO * np.sum(mid ** 2):
-        chordal = chordal_windows(input_wav_path, len(mid) / sr)
+        chordal = chordal_windows(input_wav_path, len(mid) / sr, notes)
         if chordal is None:
             # Nothing to split by: both parts get the whole guitar (the lead transcriber
             # follows the strongest line, the chord recognizer the harmony)
@@ -189,7 +200,8 @@ def split_guitar_track(input_wav_path: str, output_dir: str) -> dict:
         # Chord stretches -> rhythm, single-note stretches -> lead
         from src.stem_gate import gain_curve
         gain = gain_curve(chordal, len(mid), sr, TEXTURE_WINDOW_SEC)
-        result = {"lead": None, "rhythm": None, "method": "mono-texture", "chordal_share": float(chordal.mean())}
+        result = {"lead": None, "rhythm": None, "method": "mono-texture", "chordal_share": float(chordal.mean()),
+                  "chordal": chordal}
         for key, path, part in (("rhythm", rhythm_path, mid * gain), ("lead", lead_path, mid * (1 - gain))):
             share = chordal.mean() if key == "rhythm" else 1 - chordal.mean()
             if share > 0:
@@ -226,6 +238,50 @@ def split_guitar_track(input_wav_path: str, output_dir: str) -> dict:
         sf.write(lead_path, _normalize(lead), sr)
     sf.write(rhythm_path, _normalize(rhythm), sr)
     return {"lead": lead_path, "rhythm": rhythm_path, "method": method}
+
+
+def centredness(notes: list, guitar_path: str) -> np.ndarray:
+    """
+    How centred in the stereo image each note (start, end, pitch, ...) of a guitar stem is as it
+    starts: 1 for one sound that is the same in both channels, 0 for one on a side only, about 0
+    or less for two different takes. Measured on the note's fundamental over its first 0.15 s.
+    """
+    from src.string_net import FINE, GUITAR, HOP, SR, transform
+    audio, sr = sf.read(guitar_path, always_2d=True, dtype="float32")
+    left, right = (transform(librosa.resample(audio[:, c], orig_sr=sr, target_sr=SR), GUITAR)[:GUITAR.tone_rows]
+                   for c in (0, -1))
+    out = np.ones(len(notes))
+    for k, (start, end, pitch, *_) in enumerate(notes):
+        a = int(round((start + 0.02) * SR / HOP))
+        b = max(a + 2, int(round(min(end, start + 0.15) * SR / HOP)))
+        row = (int(pitch) - GUITAR.low) * FINE
+        x, y = left[row - 1:row + 2, a:b], right[row - 1:row + 2, a:b]
+        both = np.sum(np.abs(x) ** 2 + np.abs(y) ** 2)
+        if both > 0:
+            out[k] = 2 * np.sum(x * y.conj()).real / both
+    return out
+
+
+def share_notes(notes: list, guitar_path: str, split: dict) -> tuple:
+    """
+    (lead notes, rhythm notes) of a guitar stem's `notes` [(start, end, pitch, ...)], by what
+    split_guitar_track found (`split`). In stereo each note goes by where its own fundamental
+    sits. The split tracks tell less: with the true notes of two real guitars in a band mix, 58%
+    of the lead's and 88% of the rhythm guitar's notes were louder in their own track; by their
+    place 68% and 91% go to the right part.
+    """
+    if split["method"].startswith("mono"):
+        chordal = split.get("chordal")
+        if chordal is None:
+            return notes, notes
+        window = [min(len(chordal) - 1, int(n[0] / TEXTURE_WINDOW_SEC)) for n in notes]
+        to_lead = [not chordal[w] for w in window]
+    elif split["lead"] is None:
+        return [], notes
+    else:
+        centred = centredness(notes, guitar_path) > CENTRED_NOTE
+        to_lead = ~centred if split["method"] == "stereo-swapped" else centred
+    return [n for n, lead in zip(notes, to_lead) if lead], [n for n, lead in zip(notes, to_lead) if not lead]
 
 
 if __name__ == "__main__":
