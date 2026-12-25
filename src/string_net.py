@@ -84,7 +84,7 @@ class Instrument:
 # From the open low E to the 24th fret of the high E string. On records guitars are quiet, 14 dB under
 # the mix, but wide: left and right differ in their track as much as they agree. And one in six notes
 # that a network without the piano's track wrote was the piano's
-GUITAR = Instrument("guitar", ("piano", "other"), 40, 88, (0.5, 1, 2, 3, 4, 5, 6, 7), 27, 98, 0.3,
+GUITAR = Instrument("guitar", ("piano", "other"), 40, 88, (0.5, 1, 2, 3, 4, 5, 6, 7), 27, 98, 0.6,
                     sides=True, apart=("piano", "other", "vocals"))
 # From the open B of a five-string bass to the 24th fret of the G string
 BASS = Instrument("bass", ("guitar", "piano", "other"), 23, 67, (0.5, 1, 2, 3, 4, 5, 6, 8), 22, 92, 0.55)
