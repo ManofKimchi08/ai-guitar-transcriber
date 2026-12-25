@@ -47,6 +47,20 @@ def targets(notes, frames, instrument):
     return (np.stack([struck, sounds]) * 255).astype(np.uint8)
 
 
+def moved(instrument, move):
+    """Which rows of the spectrograms to take to hear a song `move` semitones away, -1 for silence."""
+    tones, semitones = instrument.tone_rows, instrument.semitones
+    tone, attack = np.arange(tones) + FINE * move, np.arange(semitones) + move
+    return np.append(np.where((tone >= 0) & (tone < tones), tone, -1),
+                     np.where((attack >= 0) & (attack < semitones), tones + attack, -1))
+
+
+def save(net, path):
+    """Writes the weights as src/beat_net.load_weights reads them, in half precision."""
+    np.savez_compressed(path, **{k: v.numpy().astype(np.float16 if v.numel() > 64 else np.float32)
+                                 for k, v in net.state_dict().items() if "num_batches" not in k})
+
+
 class Examples:
     def __init__(self, paths, instrument, parts=None):
         self.instrument, self.parts = instrument, parts
@@ -81,9 +95,7 @@ class Examples:
         height = np.append(np.arange(tones) / FINE, np.arange(semitones))
         for k in range(BATCH):
             move = int(rng.integers(-MOVE, MOVE + 1))
-            tone, attack = np.arange(tones) + FINE * move, np.arange(semitones) + move
-            rows = np.append(np.where((tone >= 0) & (tone < tones), tone, -1),
-                             np.where((attack >= 0) & (attack < semitones), tones + attack, -1))
+            rows = moved(self.instrument, move)
             if self.parts and k % 2:
                 x, y = self.parts.example(rng, rows, CROP)
                 loud = max(SILENCE, np.percentile(x[2, :tones], LOUD))
@@ -184,9 +196,7 @@ def main():
                   f"({kinds}), {false:.0f} notes where it does not play", flush=True)
             if f > best:
                 best = f
-                np.savez_compressed(args.out, **{
-                    k: v.numpy().astype(np.float16 if v.numel() > 64 else np.float32)
-                    for k, v in average.state_dict().items() if "num_batches" not in k})
+                save(average, args.out)
 
 
 if __name__ == "__main__":
